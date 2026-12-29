@@ -493,7 +493,14 @@ service firebase.storage {
             LAST_SYNC: 'inv_last_sync_v1',
             FIREBASE_CFG: 'inv_firebase_cfg_v1'
         };
-
+       const DEFAULT_FIREBASE_CONFIG = {
+    		configJson: `{ apiKey: "AIzaSyB8HSabBwntFp2NVAHt5756FczYX0ESrxc",  authDomain: "inventario-magazzinotfg.firebaseapp.com",
+  				projectId: "inventario-magazzinotfg",
+  				storageBucket: "inventario-magazzinotfg.firebasestorage.app",
+  				messagingSenderId: "165857033964",
+  				appId: "1:165857033964:web:c6c39004ee4eb3d6afafc9"
+			}`,	collection: 'rilevazioni_inventario',campaign: 'default'
+		};
         const state = {
             catalog: [],
             catalogMeta: { updatedAt: null, syncedAt: null, count: 0 },
