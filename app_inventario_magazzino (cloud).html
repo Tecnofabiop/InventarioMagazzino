@@ -1,0 +1,1428 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Inventario Magazzino — Raccolta Dati & Cloud</title>
+
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+    <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+    <script src="https://unpkg.com/@zxing/library@0.20.0/umd/index.min.js"></script>
+
+    <style>
+        body { font-family: 'Inter', system-ui, -apple-system, sans-serif; -webkit-tap-highlight-color: transparent; }
+        .no-scrollbar::-webkit-scrollbar { display: none; }
+        .no-scrollbar { -ms-overflow-style: none; scrollbar-width: none; }
+        .pb-safe { padding-bottom: env(safe-area-inset-bottom, 0px); }
+    </style>
+</head>
+<body class="bg-slate-100 text-slate-900 min-h-screen flex flex-col">
+
+    <div id="storage-warning" class="hidden bg-red-600 text-white text-xs font-bold px-4 py-2 text-center sticky top-0 z-50">
+        <span id="storage-warning-text"></span>
+    </div>
+
+    <header class="bg-blue-700 text-white shadow-md sticky top-0 z-30">
+        <div class="max-w-4xl mx-auto px-4 py-3 flex items-center justify-between gap-3">
+            <div class="flex items-center gap-2.5 min-w-0">
+                <div class="bg-white/15 p-2 rounded-xl shrink-0">
+                    <i data-lucide="boxes" class="w-5 h-5"></i>
+                </div>
+                <div class="min-w-0">
+                    <h1 class="font-extrabold text-base sm:text-lg leading-tight truncate">Inventario Magazzino</h1>
+                    <p id="header-operator-name" class="text-[11px] text-blue-100 font-medium truncate">Operatore non impostato</p>
+                </div>
+            </div>
+
+            <div class="flex items-center gap-2">
+                <button onclick="switchTab('registrate')" class="bg-white/15 hover:bg-white/25 px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 transition">
+                    <i data-lucide="clipboard-list" class="w-4 h-4"></i>
+                    <span class="tab-count-badge">0</span>
+                </button>
+                <button id="unsynced-badge" onclick="switchTab('settings')" class="hidden bg-amber-400 text-slate-950 px-2.5 py-1.5 rounded-xl text-xs font-extrabold flex items-center gap-1 transition">
+                    <i data-lucide="cloud-upload" class="w-3.5 h-3.5"></i>
+                    <span id="unsynced-count">0</span>
+                </button>
+            </div>
+        </div>
+
+        <div class="hidden md:block border-t border-white/15 bg-blue-800/60">
+            <div class="max-w-4xl mx-auto px-4 flex gap-2">
+                <button onclick="switchTab('rileva')" data-tab-btn="rileva" class="tab-btn-desktop flex items-center gap-2 px-5 py-2.5 text-sm font-semibold border-b-2 border-white text-white transition">
+                    <i data-lucide="scan-barcode" class="w-4 h-4"></i> Rileva
+                </button>
+                <button onclick="switchTab('registrate')" data-tab-btn="registrate" class="tab-btn-desktop flex items-center gap-2 px-5 py-2.5 text-sm font-semibold border-b-2 border-transparent text-blue-100 hover:text-white transition">
+                    <i data-lucide="clipboard-list" class="w-4 h-4"></i> Registrate
+                </button>
+                <button onclick="switchTab('settings')" data-tab-btn="settings" class="tab-btn-desktop flex items-center gap-2 px-5 py-2.5 text-sm font-semibold border-b-2 border-transparent text-blue-100 hover:text-white transition">
+                    <i data-lucide="database" class="w-4 h-4"></i> Dati / Impostazioni
+                </button>
+            </div>
+        </div>
+    </header>
+
+    <main class="flex-1 max-w-4xl w-full mx-auto px-4 py-4 pb-24 md:pb-8 space-y-4">
+
+        <div id="no-operator-banner" class="hidden bg-amber-50 border border-amber-300 text-amber-900 px-4 py-3 rounded-2xl flex items-center justify-between gap-3 text-sm">
+            <div class="flex items-center gap-2.5">
+                <i data-lucide="user-alert" class="w-5 h-5 text-amber-600 shrink-0"></i>
+                <span>Imposta il <strong>nome operatore</strong> prima di iniziare le rilevazioni.</span>
+            </div>
+            <button onclick="switchTab('settings')" class="bg-amber-600 hover:bg-amber-700 text-white font-bold px-3 py-1.5 rounded-xl text-xs shrink-0">
+                Imposta
+            </button>
+        </div>
+
+        <!-- SCHEDA 1: RILEVA -->
+        <section id="tab-rileva" class="space-y-4">
+            <div class="bg-white p-3.5 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+                <div class="relative">
+                    <i data-lucide="search" class="w-5 h-5 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2"></i>
+                    <input id="search-input" type="text" placeholder="Cerca per codice, descrizione, posizione o barcode..."
+                        class="w-full pl-11 pr-10 py-3 bg-slate-50 border border-slate-300 rounded-xl text-sm font-medium focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white">
+                    <button id="clear-search-btn" onclick="clearSearch()" class="hidden absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700">
+                        <i data-lucide="x-circle" class="w-5 h-5"></i>
+                    </button>
+                </div>
+
+                <div class="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                    <select id="position-filter" onchange="renderCatalogList()" class="px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold text-slate-700 focus:outline-none focus:ring-2 focus:ring-blue-600">
+                        <option value="">Tutte le posizioni</option>
+                    </select>
+
+                    <label for="barcode-photo-input" class="cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-800 font-bold py-2.5 px-3 rounded-xl text-sm flex items-center justify-center gap-2 transition">
+                        <i data-lucide="camera" class="w-4 h-4 text-blue-700"></i>
+                        <span>Barcode da foto</span>
+                    </label>
+                    <input id="barcode-photo-input" type="file" accept="image/*" capture="environment" class="hidden" onchange="handleBarcodePhoto(event)">
+
+                    <button onclick="openUnlistedModal()" class="bg-amber-500 hover:bg-amber-600 text-white font-bold py-2.5 px-3 rounded-xl text-sm flex items-center justify-center gap-2 shadow-sm transition">
+                        <i data-lucide="plus-circle" class="w-4 h-4"></i>
+                        <span>Non in elenco</span>
+                    </button>
+                </div>
+
+                <div id="barcode-status" class="hidden text-sm px-3 py-2 rounded-xl font-medium"></div>
+            </div>
+
+            <div id="empty-catalog-state" class="hidden bg-white p-8 rounded-2xl shadow-sm border border-dashed border-slate-300 text-center space-y-4">
+                <div class="w-16 h-16 bg-blue-50 text-blue-600 rounded-2xl flex items-center justify-center mx-auto">
+                    <i data-lucide="file-spreadsheet" class="w-8 h-8"></i>
+                </div>
+                <div>
+                    <h3 class="font-bold text-lg text-slate-800">Nessuna anagrafica caricata</h3>
+                    <p class="text-sm text-slate-500 mt-1 max-w-md mx-auto">Importa un file CSV dalla scheda <strong>Dati/Impostazioni</strong> oppure carica subito i dati di esempio.</p>
+                </div>
+                <div class="flex flex-col sm:flex-row justify-center gap-2">
+                    <button onclick="loadSampleData()" class="bg-blue-600 hover:bg-blue-700 text-white font-semibold px-5 py-3 rounded-xl text-sm flex items-center justify-center gap-2 shadow-sm">
+                        <i data-lucide="sparkles" class="w-4 h-4"></i> Carica dati di esempio
+                    </button>
+                    <button onclick="switchTab('settings')" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold px-5 py-3 rounded-xl text-sm flex items-center justify-center gap-2">
+                        <i data-lucide="upload" class="w-4 h-4"></i> Importa CSV
+                    </button>
+                </div>
+            </div>
+
+            <div id="catalog-stats-bar" class="hidden flex items-center justify-between text-xs font-semibold text-slate-500 px-1">
+                <span id="catalog-result-count">0 articoli</span>
+                <span class="flex items-center gap-1 text-emerald-700">
+                    <i data-lucide="check-circle-2" class="w-3.5 h-3.5"></i> = già rilevato
+                </span>
+            </div>
+
+            <div id="catalog-list" class="space-y-2.5"></div>
+        </section>
+
+        <!-- SCHEDA 2: REGISTRATE -->
+        <section id="tab-registrate" class="hidden space-y-4">
+            <div class="bg-white p-3.5 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+                <div class="relative">
+                    <i data-lucide="search" class="w-5 h-5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2"></i>
+                    <input id="records-search-input" type="text" oninput="renderRecordsList()" placeholder="Cerca nelle rilevazioni..."
+                        class="w-full pl-10 pr-4 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white">
+                </div>
+                <div class="flex gap-2 overflow-x-auto no-scrollbar pb-0.5">
+                    <button onclick="setRecordFilter('all')" data-rec-filter="all" class="rec-filter-chip shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold bg-blue-600 text-white">Tutte</button>
+                    <button onclick="setRecordFilter('unlisted')" data-rec-filter="unlisted" class="rec-filter-chip shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700">Da verificare</button>
+                    <button onclick="setRecordFilter('unsynced')" data-rec-filter="unsynced" class="rec-filter-chip shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700">Da sincronizzare</button>
+                    <button onclick="setRecordFilter('synced')" data-rec-filter="synced" class="rec-filter-chip shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700">Sincronizzate</button>
+                </div>
+            </div>
+
+            <div id="records-empty-state" class="hidden bg-white p-8 rounded-2xl shadow-sm border border-dashed border-slate-300 text-center">
+                <i data-lucide="clipboard-x" class="w-12 h-12 text-slate-300 mx-auto mb-2"></i>
+                <p class="font-semibold text-slate-700">Nessuna rilevazione trovata</p>
+                <p class="text-xs text-slate-500 mt-1">Vai nella scheda "Rileva" per iniziare a contare gli articoli.</p>
+            </div>
+
+            <div id="records-list" class="space-y-3"></div>
+        </section>
+
+        <!-- SCHEDA 3: DATI / IMPOSTAZIONI -->
+        <section id="tab-settings" class="hidden space-y-4">
+            <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+                <div class="flex items-center gap-2 text-slate-800 font-bold text-base">
+                    <i data-lucide="user-circle" class="w-5 h-5 text-blue-600"></i> Operatore
+                </div>
+                <div class="flex gap-2">
+                    <input id="operator-name-input" type="text" placeholder="Es. Mario Rossi"
+                        class="flex-1 px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-blue-600 focus:bg-white">
+                    <button onclick="saveOperatorName()" class="bg-blue-600 hover:bg-blue-700 text-white font-bold px-5 py-2.5 rounded-xl text-sm transition shrink-0">Salva</button>
+                </div>
+            </div>
+
+            <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2 text-slate-800 font-bold text-base">
+                        <i data-lucide="cloud" class="w-5 h-5 text-orange-500"></i> Sincronizzazione Cloud (Firebase)
+                    </div>
+                    <span id="cloud-status-pill" class="text-xs font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600">Non configurato</span>
+                </div>
+                <p class="text-xs text-slate-500">
+                    Modalità <strong>offline-first</strong> manuale: nessun listener in tempo reale. Premi il pulsante per inviare foto su Storage e rilevazioni su Firestore senza duplicati e scaricare gli aggiornamenti.
+                </p>
+                <div class="grid grid-cols-2 gap-2 text-center bg-slate-50 p-3 rounded-xl border border-slate-200">
+                    <div>
+                        <p class="text-xl font-extrabold text-amber-600" id="settings-unsynced-count">0</p>
+                        <p class="text-[11px] font-semibold text-slate-500">Da sincronizzare</p>
+                    </div>
+                    <div>
+                        <p class="text-xl font-extrabold text-emerald-600" id="settings-synced-count">0</p>
+                        <p class="text-[11px] font-semibold text-slate-500">Su Cloud</p>
+                    </div>
+                </div>
+                <button id="sync-cloud-btn" onclick="syncWithCloud()" class="w-full bg-orange-600 hover:bg-orange-700 active:scale-[0.99] text-white font-bold py-3 px-4 rounded-xl text-sm flex items-center justify-center gap-2 shadow-sm transition">
+                    <i data-lucide="refresh-cw" class="w-4 h-4"></i> Sincronizza col Cloud
+                </button>
+                <p id="sync-summary-box" class="hidden text-xs font-semibold bg-orange-50 text-orange-800 border border-orange-200 p-2.5 rounded-xl text-center"></p>
+                <p id="last-sync-info" class="text-[11px] text-slate-400 text-center">Ultima sincronizzazione: mai</p>
+
+                <div class="pt-3 border-t border-slate-200 space-y-3">
+                    <h4 class="font-bold text-sm text-slate-800 flex items-center gap-1.5">
+                        <i data-lucide="key-round" class="w-4 h-4 text-orange-500"></i> Configurazione Firebase
+                    </h4>
+                    <div class="space-y-2.5 text-xs">
+                        <div>
+                            <label class="font-bold text-slate-600 block mb-1">firebaseConfig (JSON o blocco Firebase) *</label>
+                            <textarea id="fb-config-json" rows="6" placeholder='{"apiKey":"...","authDomain":"...","projectId":"...","storageBucket":"...","messagingSenderId":"...","appId":"..."}'
+                                class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl font-mono text-[11px] focus:outline-none focus:ring-2 focus:ring-orange-500"></textarea>
+                        </div>
+                        <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            <div>
+                                <label class="font-bold text-slate-600 block mb-1">Nome collezione Firestore</label>
+                                <input id="fb-collection" type="text" value="rilevazioni_inventario" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500">
+                            </div>
+                            <div>
+                                <label class="font-bold text-slate-600 block mb-1">ID Campagna / Inventario</label>
+                                <input id="fb-campaign" type="text" value="default" class="w-full px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl focus:outline-none focus:ring-2 focus:ring-orange-500">
+                            </div>
+                        </div>
+                    </div>
+                    <div class="flex flex-col sm:flex-row gap-2">
+                        <button onclick="saveFirebaseConfig()" class="flex-1 bg-slate-800 hover:bg-slate-900 text-white font-bold py-2.5 px-4 rounded-xl text-xs transition flex items-center justify-center gap-1.5">
+                            <i data-lucide="save" class="w-3.5 h-3.5"></i> Salva configurazione
+                        </button>
+                        <button id="fb-test-btn" onclick="testFirebaseConnection()" class="flex-1 bg-orange-50 hover:bg-orange-100 text-orange-700 border border-orange-200 font-bold py-2.5 px-4 rounded-xl text-xs transition flex items-center justify-center gap-1.5">
+                            <i data-lucide="activity" class="w-3.5 h-3.5"></i> Test connessione
+                        </button>
+                    </div>
+                    <p id="fb-test-result" class="hidden text-xs font-medium p-2.5 rounded-xl"></p>
+
+                    <details class="bg-slate-50 border border-slate-200 rounded-xl overflow-hidden">
+                        <summary class="cursor-pointer px-3 py-2.5 text-xs font-bold text-slate-700 flex items-center justify-between hover:bg-slate-100">
+                            <span>Regole Firestore &amp; Storage</span>
+                            <i data-lucide="chevron-down" class="w-4 h-4 text-slate-400"></i>
+                        </summary>
+                        <div class="p-3 pt-1 space-y-2 border-t border-slate-200">
+                            <pre id="fb-rules-script" class="bg-slate-900 text-amber-300 text-[11px] p-3 rounded-lg overflow-x-auto leading-relaxed font-mono">// Firestore Rules
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /rilevazioni_inventario/{docId} {
+      allow read, write: if true;
+    }
+  }
+}
+
+// Storage Rules
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    match /inventario-foto/{allPaths=**} {
+      allow read, write: if true;
+    }
+  }
+}</pre>
+                            <button onclick="copyFirebaseRules()" class="w-full bg-slate-200 hover:bg-slate-300 text-slate-800 font-bold py-2 rounded-lg text-xs flex items-center justify-center gap-1.5 transition">
+                                <i data-lucide="copy" class="w-3.5 h-3.5"></i> Copia regole
+                            </button>
+                        </div>
+                    </details>
+                </div>
+            </div>
+
+            <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+                <div class="flex items-center justify-between">
+                    <div class="flex items-center gap-2 text-slate-800 font-bold text-base">
+                        <i data-lucide="file-up" class="w-5 h-5 text-blue-600"></i> Importa Anagrafica CSV
+                    </div>
+                    <span class="text-xs font-bold bg-blue-50 text-blue-700 px-2.5 py-1 rounded-full" id="catalog-count-pill">0 articoli</span>
+                </div>
+                <div class="flex flex-col sm:flex-row gap-2">
+                    <label for="csv-file-input" class="cursor-pointer flex-1 bg-blue-50 hover:bg-blue-100 border border-blue-200 text-blue-700 font-bold py-3 px-4 rounded-xl text-sm flex items-center justify-center gap-2 transition">
+                        <i data-lucide="upload" class="w-4 h-4"></i> Scegli file CSV
+                    </label>
+                    <input id="csv-file-input" type="file" accept=".csv,.txt" class="hidden" onchange="handleCSVFileSelected(event)">
+                    <button onclick="loadSampleData()" class="bg-slate-100 hover:bg-slate-200 text-slate-700 font-semibold py-3 px-4 rounded-xl text-sm flex items-center justify-center gap-2 transition">
+                        <i data-lucide="sparkles" class="w-4 h-4"></i> Dati esempio
+                    </button>
+                </div>
+
+                <div id="csv-mapping-box" class="hidden bg-slate-50 p-3.5 rounded-xl border border-slate-300 space-y-3">
+                    <div class="flex items-center justify-between">
+                        <h4 class="font-bold text-sm text-slate-800">Conferma mappatura colonne</h4>
+                        <span id="csv-meta-info" class="text-[11px] font-semibold bg-white px-2 py-0.5 rounded border border-slate-200 text-slate-600"></span>
+                    </div>
+                    <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
+                        <div><label class="font-bold text-slate-600 block mb-1">Codice *</label><select id="map-code" class="w-full p-2 rounded-lg border border-slate-300 bg-white"></select></div>
+                        <div><label class="font-bold text-slate-600 block mb-1">Descrizione *</label><select id="map-desc" class="w-full p-2 rounded-lg border border-slate-300 bg-white"></select></div>
+                        <div><label class="font-bold text-slate-600 block mb-1">Unità di Misura</label><select id="map-um" class="w-full p-2 rounded-lg border border-slate-300 bg-white"></select></div>
+                        <div><label class="font-bold text-slate-600 block mb-1">Posizione / Ubicazione</label><select id="map-pos" class="w-full p-2 rounded-lg border border-slate-300 bg-white"></select></div>
+                        <div class="sm:col-span-2"><label class="font-bold text-slate-600 block mb-1">Barcode (facoltativo)</label><select id="map-barcode" class="w-full p-2 rounded-lg border border-slate-300 bg-white"></select></div>
+                    </div>
+                    <div class="flex gap-2">
+                        <button onclick="confirmCSVImport()" class="flex-1 bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-2.5 rounded-xl text-sm">Importa adesso</button>
+                        <button onclick="document.getElementById('csv-mapping-box').classList.add('hidden')" class="px-4 py-2.5 bg-slate-200 text-slate-700 font-semibold rounded-xl text-sm">Annulla</button>
+                    </div>
+                </div>
+            </div>
+
+            <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+                <div class="flex items-center gap-2 text-slate-800 font-bold text-base">
+                    <i data-lucide="download" class="w-5 h-5 text-blue-600"></i> Esportazione e Backup
+                </div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                    <button onclick="exportItalianCSV()" class="bg-emerald-600 hover:bg-emerald-700 text-white font-bold py-3 px-4 rounded-xl text-sm flex items-center justify-center gap-2 shadow-sm transition">
+                        <i data-lucide="file-spreadsheet" class="w-4 h-4"></i> CSV Excel Italiano
+                    </button>
+                    <button onclick="exportPhotosZIP()" class="bg-sky-600 hover:bg-sky-700 text-white font-bold py-3 px-4 rounded-xl text-sm flex items-center justify-center gap-2 shadow-sm transition">
+                        <i data-lucide="file-archive" class="w-4 h-4"></i> ZIP delle Foto
+                    </button>
+                    <button onclick="exportBackupJSON()" class="bg-slate-800 hover:bg-slate-900 text-white font-bold py-3 px-4 rounded-xl text-sm flex items-center justify-center gap-2 shadow-sm transition">
+                        <i data-lucide="hard-drive-download" class="w-4 h-4"></i> Backup JSON (+ foto)
+                    </button>
+                    <label for="restore-json-input" class="cursor-pointer bg-slate-100 hover:bg-slate-200 text-slate-800 border border-slate-300 font-bold py-3 px-4 rounded-xl text-sm flex items-center justify-center gap-2 transition">
+                        <i data-lucide="hard-drive-upload" class="w-4 h-4"></i> Ripristina JSON
+                    </label>
+                    <input id="restore-json-input" type="file" accept=".json" class="hidden" onchange="restoreBackupJSON(event)">
+                </div>
+            </div>
+
+            <div class="bg-white p-4 rounded-2xl shadow-sm border border-slate-200 space-y-3">
+                <div class="flex items-center gap-2 text-slate-800 font-bold text-base">
+                    <i data-lucide="users" class="w-5 h-5 text-blue-600"></i> Organizzazione Lavoro Multi-Operatore
+                </div>
+                <div class="flex gap-2 items-center">
+                    <label for="num-operators-input" class="text-sm font-semibold text-slate-700 shrink-0">N. Operatori:</label>
+                    <input id="num-operators-input" type="number" min="1" max="50" value="3" class="w-20 px-3 py-2 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold text-center">
+                    <button onclick="generateWorkPlan()" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2.5 px-4 rounded-xl text-sm transition">Calcola Divisione</button>
+                </div>
+                <div id="work-plan-preview" class="hidden space-y-2.5 pt-2">
+                    <div id="work-plan-cards" class="grid grid-cols-1 sm:grid-cols-2 gap-2"></div>
+                    <button onclick="exportWorkPlanExcel()" class="w-full bg-emerald-700 hover:bg-emerald-800 text-white font-bold py-3 px-4 rounded-xl text-sm flex items-center justify-center gap-2 shadow-sm transition">
+                        <i data-lucide="sheet" class="w-4 h-4"></i> Esporta Piano Lavoro Excel (.xlsx)
+                    </button>
+                </div>
+            </div>
+
+            <div class="bg-red-50 p-4 rounded-2xl border border-red-200 space-y-3">
+                <div class="flex items-center gap-2 text-red-800 font-bold text-base">
+                    <i data-lucide="trash-2" class="w-5 h-5"></i> Zona Pericolosa — Azzeramento
+                </div>
+                <div class="flex flex-col sm:flex-row gap-2">
+                    <button onclick="openResetModal('records')" class="flex-1 bg-white hover:bg-red-100 text-red-700 border border-red-300 font-bold py-2.5 px-4 rounded-xl text-sm transition">Azzera solo Rilevazioni</button>
+                    <button onclick="openResetModal('all')" class="flex-1 bg-red-600 hover:bg-red-700 text-white font-bold py-2.5 px-4 rounded-xl text-sm transition">Azzera Tutto</button>
+                </div>
+            </div>
+        </section>
+    </main>
+
+    <nav class="md:hidden fixed bottom-0 left-0 right-0 bg-white border-t border-slate-200 shadow-lg z-30 pb-safe">
+        <div class="grid grid-cols-3 h-16">
+            <button onclick="switchTab('rileva')" data-tab-btn="rileva" class="tab-btn-mobile flex flex-col items-center justify-center gap-1 text-blue-700 font-bold text-xs">
+                <i data-lucide="scan-barcode" class="w-6 h-6"></i> <span>Rileva</span>
+            </button>
+            <button onclick="switchTab('registrate')" data-tab-btn="registrate" class="tab-btn-mobile relative flex flex-col items-center justify-center gap-1 text-slate-500 font-semibold text-xs">
+                <div class="relative">
+                    <i data-lucide="clipboard-list" class="w-6 h-6"></i>
+                    <span class="tab-count-badge absolute -top-1.5 -right-3 bg-blue-600 text-white text-[10px] font-bold px-1.5 rounded-full">0</span>
+                </div>
+                <span>Registrate</span>
+            </button>
+            <button onclick="switchTab('settings')" data-tab-btn="settings" class="tab-btn-mobile flex flex-col items-center justify-center gap-1 text-slate-500 font-semibold text-xs">
+                <i data-lucide="database" class="w-6 h-6"></i> <span>Dati/Impost.</span>
+            </button>
+        </div>
+    </nav>
+
+    <!-- MODALE 1: RILEVAZIONE -->
+    <div id="detect-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92vh] overflow-y-auto p-5 space-y-4">
+            <div class="flex items-start justify-between gap-2">
+                <div>
+                    <span id="det-code" class="inline-block bg-blue-100 text-blue-800 text-xs font-extrabold px-2.5 py-1 rounded-lg"></span>
+                    <h3 id="det-desc" class="font-bold text-lg text-slate-900 mt-1.5 leading-snug"></h3>
+                    <p class="text-xs text-slate-500 mt-0.5">U.M.: <strong id="det-um"></strong> • Posizione prevista: <strong id="det-expected-pos"></strong></p>
+                </div>
+                <button onclick="closeModal('detect-modal')" class="p-2 bg-slate-100 rounded-xl text-slate-500"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <div id="det-already-alert" class="hidden bg-amber-50 border border-amber-300 text-amber-900 p-3 rounded-xl text-xs font-medium flex items-start gap-2">
+                <i data-lucide="alert-circle" class="w-4 h-4 text-amber-600 shrink-0 mt-0.5"></i>
+                <div id="det-already-text"></div>
+            </div>
+            <form onsubmit="submitDetection(event)" class="space-y-3.5">
+                <input type="hidden" id="det-record-id">
+                <div class="grid grid-cols-2 gap-3">
+                    <div><label class="block text-xs font-bold text-slate-700 mb-1">Quantità *</label><input id="det-qty" type="number" step="any" min="0" required class="w-full px-3.5 py-3 bg-slate-50 border border-slate-300 rounded-xl text-lg font-extrabold"></div>
+                    <div><label class="block text-xs font-bold text-slate-700 mb-1">Posizione rilevata *</label><input id="det-pos" type="text" required class="w-full px-3.5 py-3 bg-slate-50 border border-slate-300 rounded-xl text-sm font-bold"></div>
+                </div>
+                <div><label class="block text-xs font-bold text-slate-700 mb-1">Note</label><textarea id="det-notes" rows="2" class="w-full px-3.5 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm"></textarea></div>
+                <button type="submit" class="w-full bg-blue-600 hover:bg-blue-700 text-white font-bold py-3.5 rounded-xl text-base shadow-md flex items-center justify-center gap-2">
+                    <i data-lucide="save" class="w-5 h-5"></i> <span id="det-submit-label">Salva Rilevazione</span>
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODALE 2: NON IN ELENCO -->
+    <div id="unlisted-modal" class="hidden fixed inset-0 bg-slate-900/60 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4">
+        <div class="bg-white w-full sm:max-w-lg rounded-t-3xl sm:rounded-3xl shadow-2xl max-h-[92vh] overflow-y-auto p-5 space-y-4">
+            <div class="flex items-center justify-between">
+                <div class="flex items-center gap-2">
+                    <span class="bg-amber-100 text-amber-800 text-xs font-extrabold px-2.5 py-1 rounded-lg">DA VERIFICARE</span>
+                    <h3 class="font-bold text-lg text-slate-900">Articolo NON in elenco</h3>
+                </div>
+                <button onclick="closeModal('unlisted-modal')" class="p-2 bg-slate-100 rounded-xl text-slate-500"><i data-lucide="x" class="w-5 h-5"></i></button>
+            </div>
+            <form onsubmit="submitUnlisted(event)" class="space-y-3">
+                <div class="grid grid-cols-2 gap-2.5">
+                    <div><label class="block text-xs font-bold text-slate-700 mb-1">Codice *</label><input id="unl-code" type="text" required class="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold"></div>
+                    <div><label class="block text-xs font-bold text-slate-700 mb-1">Unità di misura *</label><input id="unl-um" type="text" required class="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold"></div>
+                </div>
+                <div><label class="block text-xs font-bold text-slate-700 mb-1">Descrizione *</label><input id="unl-desc" type="text" required class="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm"></div>
+                <div class="grid grid-cols-2 gap-2.5">
+                    <div><label class="block text-xs font-bold text-slate-700 mb-1">Quantità *</label><input id="unl-qty" type="number" step="any" min="0" required class="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-base font-bold"></div>
+                    <div><label class="block text-xs font-bold text-slate-700 mb-1">Posizione *</label><input id="unl-pos" type="text" required class="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm font-semibold"></div>
+                </div>
+                <div>
+                    <label class="block text-xs font-bold text-slate-700 mb-1">Foto obbligatoria *</label>
+                    <label for="unl-photo-input" class="cursor-pointer w-full border-2 border-dashed border-amber-300 bg-amber-50 hover:bg-amber-100 rounded-xl p-3 flex flex-col items-center justify-center gap-1 text-amber-800">
+                        <i data-lucide="camera" class="w-6 h-6"></i>
+                        <span class="text-xs font-bold" id="unl-photo-label">Scatta o carica foto</span>
+                    </label>
+                    <input id="unl-photo-input" type="file" accept="image/*" capture="environment" class="hidden" onchange="handleUnlistedPhoto(event)">
+                    <img id="unl-photo-preview" class="hidden mt-2 w-full h-40 object-cover rounded-xl border border-slate-200">
+                </div>
+                <div><label class="block text-xs font-bold text-slate-700 mb-1">Note</label><input id="unl-notes" type="text" class="w-full px-3 py-2.5 bg-slate-50 border border-slate-300 rounded-xl text-sm"></div>
+                <button type="submit" class="w-full bg-amber-500 hover:bg-amber-600 text-white font-bold py-3.5 rounded-xl text-base shadow-md flex items-center justify-center gap-2">
+                    <i data-lucide="check" class="w-5 h-5"></i> Salva (DA VERIFICARE)
+                </button>
+            </form>
+        </div>
+    </div>
+
+    <!-- MODALE 3: AZZERAMENTO -->
+    <div id="reset-modal" class="hidden fixed inset-0 bg-slate-900/70 z-50 flex items-center justify-center p-4">
+        <div class="bg-white w-full max-w-md rounded-3xl p-5 space-y-4 shadow-2xl">
+            <div class="flex items-center gap-2.5 text-red-600">
+                <i data-lucide="alert-triangle" class="w-7 h-7"></i>
+                <h3 class="font-bold text-lg">Conferma Azzeramento</h3>
+            </div>
+            <p id="reset-modal-desc" class="text-sm text-slate-600"></p>
+            <div>
+                <label class="block text-xs font-bold text-slate-700 mb-1">Scrivi <strong class="text-red-600">AZZERA</strong>:</label>
+                <input id="reset-confirm-input" type="text" placeholder="AZZERA" class="w-full px-3 py-2.5 border border-slate-300 rounded-xl text-sm font-bold uppercase">
+            </div>
+            <div class="flex gap-2">
+                <button onclick="executeReset()" class="flex-1 bg-red-600 hover:bg-red-700 text-white font-bold py-2.5 rounded-xl text-sm">Conferma ed Elimina</button>
+                <button onclick="closeModal('reset-modal')" class="px-4 py-2.5 bg-slate-100 text-slate-700 font-semibold rounded-xl text-sm">Annulla</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="toast" class="hidden fixed top-20 left-1/2 -translate-x-1/2 z-[60] bg-slate-900 text-white px-4 py-2.5 rounded-2xl shadow-xl text-sm font-semibold flex items-center gap-2 max-w-[90vw]">
+        <span id="toast-msg"></span>
+    </div>
+
+    <script type="module">
+        import { initializeApp, getApps, deleteApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getFirestore, collection, doc, setDoc, getDocs, deleteDoc, query, where, limit } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getStorage, ref as storageRef, uploadString, getDownloadURL } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-storage.js";
+
+        const STORAGE_KEYS = {
+            CATALOG: 'inv_catalog_v1',
+            RECORDS: 'inv_records_v1',
+            OPERATOR: 'inv_operator_v1',
+            LAST_SYNC: 'inv_last_sync_v1',
+            FIREBASE_CFG: 'inv_firebase_cfg_v1'
+        };
+
+        const state = {
+            catalog: [],
+            records: [],
+            operator: '',
+            lastSync: null,
+            recordFilter: 'all',
+            activeCatalogItem: null,
+            unlistedPhotoBase64: null,
+            unlistedPhotoName: null,
+            parsedCSV: null,
+            workPlan: [],
+            resetMode: 'records',
+            firebase: {
+                configJson: '',
+                collection: 'rilevazioni_inventario',
+                campaign: 'default'
+            }
+        };
+
+        let fbApp = null;
+        let fbDb = null;
+        let fbStorage = null;
+        let fbActiveKey = null;
+
+        function safeCreateIcons() {
+            if (window.lucide && typeof window.lucide.createIcons === 'function') {
+                window.lucide.createIcons();
+            }
+        }
+
+        function showToast(msg) {
+            const el = document.getElementById('toast');
+            const txt = document.getElementById('toast-msg');
+            if (!el || !txt) return;
+            txt.textContent = msg;
+            el.classList.remove('hidden');
+            clearTimeout(window._toastTimer);
+            window._toastTimer = setTimeout(() => el.classList.add('hidden'), 2800);
+        }
+
+        function saveToStorage(key, value) {
+            try {
+                localStorage.setItem(key, JSON.stringify(value));
+                document.getElementById('storage-warning')?.classList.add('hidden');
+            } catch (err) {
+                const warn = document.getElementById('storage-warning');
+                const text = document.getElementById('storage-warning-text');
+                if (warn && text) {
+                    text.textContent = "Attenzione: memoria locale piena o bloccata. Esporta un backup JSON!";
+                    warn.classList.remove('hidden');
+                }
+            }
+        }
+
+        function loadFromStorage() {
+            try {
+                state.catalog = JSON.parse(localStorage.getItem(STORAGE_KEYS.CATALOG) || '[]');
+                state.records = JSON.parse(localStorage.getItem(STORAGE_KEYS.RECORDS) || '[]');
+                state.operator = JSON.parse(localStorage.getItem(STORAGE_KEYS.OPERATOR) || '""') || '';
+                state.lastSync = JSON.parse(localStorage.getItem(STORAGE_KEYS.LAST_SYNC) || 'null');
+                const fbCfg = JSON.parse(localStorage.getItem(STORAGE_KEYS.FIREBASE_CFG) || 'null');
+                if (fbCfg && typeof fbCfg === 'object') {
+                    state.firebase = { ...state.firebase, ...fbCfg };
+                }
+            } catch (_) {}
+
+            const opInput = document.getElementById('operator-name-input');
+            if (opInput) opInput.value = state.operator;
+            const cfgArea = document.getElementById('fb-config-json');
+            if (cfgArea) cfgArea.value = state.firebase.configJson || '';
+            const colInput = document.getElementById('fb-collection');
+            if (colInput) colInput.value = state.firebase.collection || 'rilevazioni_inventario';
+            const campInput = document.getElementById('fb-campaign');
+            if (campInput) campInput.value = state.firebase.campaign || 'default';
+        }
+
+        function parseFirebaseConfigText(raw) {
+            const trimmed = raw.trim().replace(/;\s*$/, '');
+            try {
+                return JSON.parse(trimmed);
+            } catch (_) {
+                const normalized = trimmed
+                    .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
+                    .replace(/'([^']*)'/g, '"$1"')
+                    .replace(/,\s*([}\]])/g, '$1');
+                return JSON.parse(normalized);
+            }
+        }
+
+        window.saveFirebaseConfig = function() {
+            const configJson = document.getElementById('fb-config-json').value.trim();
+            const collectionName = (document.getElementById('fb-collection').value || 'rilevazioni_inventario').trim();
+            const campaign = (document.getElementById('fb-campaign').value || 'default').trim();
+
+            if (!configJson) {
+                showToast("Incolla prima il firebaseConfig.");
+                return;
+            }
+            try {
+                const parsed = parseFirebaseConfigText(configJson);
+                if (!parsed.apiKey || !parsed.projectId) {
+                    showToast("Mancano apiKey o projectId nella configurazione.");
+                    return;
+                }
+            } catch (_) {
+                showToast("Configurazione Firebase non valida.");
+                return;
+            }
+
+            state.firebase = { configJson, collection: collectionName, campaign };
+            saveToStorage(STORAGE_KEYS.FIREBASE_CFG, state.firebase);
+            updateUIHeaders();
+            showToast("Configurazione Firebase salvata!");
+        };
+
+        async function initFirebaseInstance() {
+            const raw = (state.firebase.configJson || '').trim();
+            if (!raw) throw new Error("Incolla prima il firebaseConfig.");
+            let cfg;
+            try {
+                cfg = parseFirebaseConfigText(raw);
+            } catch (_) {
+                throw new Error("Il campo firebaseConfig non è un JSON valido.");
+            }
+            if (!cfg || typeof cfg !== 'object' || !cfg.apiKey || !cfg.projectId) {
+                throw new Error("Nel JSON mancano apiKey o projectId.");
+            }
+
+            const cfgKey = `${cfg.projectId}|${cfg.apiKey}|${cfg.storageBucket || ''}|${cfg.appId || ''}`;
+            if (fbApp && fbDb && fbActiveKey === cfgKey) {
+                return { db: fbDb, storage: fbStorage };
+            }
+
+            const existing = getApps();
+            if (existing.length > 0) {
+                await Promise.all(existing.map(app => deleteApp(app).catch(() => {})));
+            }
+
+            fbApp = initializeApp(cfg);
+            fbDb = getFirestore(fbApp);
+            fbStorage = cfg.storageBucket ? getStorage(fbApp) : null;
+            fbActiveKey = cfgKey;
+            return { db: fbDb, storage: fbStorage };
+        }
+
+        window.testFirebaseConnection = async function() {
+            const resEl = document.getElementById('fb-test-result');
+            const btn = document.getElementById('fb-test-btn');
+            btn.disabled = true;
+            resEl.classList.remove('hidden');
+            resEl.className = "text-xs font-medium p-2.5 rounded-xl bg-slate-100 text-slate-700";
+            resEl.textContent = "Verifica connessione Firestore in corso...";
+            try {
+                const { db } = await initFirebaseInstance();
+                const colName = state.firebase.collection || 'rilevazioni_inventario';
+                await getDocs(query(collection(db, colName), limit(1)));
+                resEl.className = "text-xs font-semibold p-2.5 rounded-xl bg-emerald-50 text-emerald-800 border border-emerald-200";
+                resEl.textContent = "Connessione riuscita! Firestore è raggiungibile.";
+            } catch (err) {
+                resEl.className = "text-xs font-medium p-2.5 rounded-xl bg-red-50 text-red-800 border border-red-200";
+                resEl.textContent = `Test fallito: ${err.message}`;
+            }
+            btn.disabled = false;
+        };
+
+        window.copyFirebaseRules = function() {
+            const txt = document.getElementById('fb-rules-script')?.textContent || '';
+            navigator.clipboard?.writeText(txt).then(() => showToast("Regole copiate!")).catch(() => showToast("Impossibile copiare automaticamente."));
+        };
+
+        async function uploadPhotoToFirebase(storage, rec) {
+            const campaign = state.firebase.campaign || 'default';
+            const fileName = rec.photoName || `${rec.code}_${rec.id}.jpg`;
+            const path = `inventario-foto/${campaign}/${rec.id}_${fileName}`;
+            const ref = storageRef(storage, path);
+            await uploadString(ref, rec.photoBase64, 'data_url');
+            return await getDownloadURL(ref);
+        }
+
+        window.syncWithCloud = async function() {
+            const summaryEl = document.getElementById('sync-summary-box');
+            summaryEl.classList.add('hidden');
+
+            if (!state.firebase.configJson) {
+                showToast("Configura prima il JSON di Firebase.");
+                return;
+            }
+            if (!navigator.onLine) {
+                showToast("Sei offline: i dati restano salvati in locale.");
+                return;
+            }
+
+            const btn = document.getElementById('sync-cloud-btn');
+            btn.disabled = true;
+            btn.classList.add('opacity-70');
+
+            let photosUploaded = 0, recordsUploaded = 0, recordsDownloaded = 0, duplicatesMerged = 0;
+
+            try {
+                const { db, storage } = await initFirebaseInstance();
+                const colName = state.firebase.collection || 'rilevazioni_inventario';
+                const campaign = state.firebase.campaign || 'default';
+                const toUpload = state.records.filter(r => !r.synced);
+
+                for (const rec of toUpload) {
+                    if (rec.photoBase64 && !rec.photoUrl && storage) {
+                        rec.photoUrl = await uploadPhotoToFirebase(storage, rec);
+                        photosUploaded++;
+                    }
+                }
+
+                for (const r of toUpload) {
+                    await setDoc(doc(db, colName, r.id), {
+                        id: r.id,
+                        campagna: campaign,
+                        operatore: r.operator || '',
+                        codice: r.code,
+                        descrizione: r.desc || '',
+                        um: r.um || '',
+                        quantita: Number(r.qty) || 0,
+                        posizione_prevista: r.expectedPos || '',
+                        posizione_rilevata: r.detectedPos || '',
+                        barcode: r.barcode || '',
+                        note: r.notes || '',
+                        stato: r.status || 'OK',
+                        foto_url: r.photoUrl || '',
+                        data_ora: r.timestamp || new Date().toISOString(),
+                        updated_at: r.updatedAt || r.timestamp || new Date().toISOString()
+                    }, { merge: true });
+                    r.synced = true;
+                    recordsUploaded++;
+                }
+
+                const snapshot = await getDocs(query(collection(db, colName), where('campagna', '==', campaign)));
+                const mapById = new Map();
+                state.records.forEach(r => mapById.set(r.id, r));
+
+                snapshot.forEach(docSnap => {
+                    const row = docSnap.data();
+                    const remoteRec = {
+                        id: row.id || docSnap.id,
+                        timestamp: row.data_ora || row.updated_at || new Date().toISOString(),
+                        updatedAt: row.updated_at || row.data_ora || new Date().toISOString(),
+                        operator: row.operatore || '',
+                        code: row.codice || '',
+                        desc: row.descrizione || '',
+                        um: row.um || '',
+                        qty: Number(row.quantita) || 0,
+                        expectedPos: row.posizione_prevista || '',
+                        detectedPos: row.posizione_rilevata || '',
+                        barcode: row.barcode || '',
+                        notes: row.note || '',
+                        status: row.stato || 'OK',
+                        photoBase64: null,
+                        photoUrl: row.foto_url || '',
+                        photoName: '',
+                        synced: true
+                    };
+                    if (!mapById.has(remoteRec.id)) {
+                        mapById.set(remoteRec.id, remoteRec);
+                        recordsDownloaded++;
+                    } else {
+                        const localRec = mapById.get(remoteRec.id);
+                        if (new Date(remoteRec.updatedAt || 0) > new Date(localRec.updatedAt || 0)) {
+                            remoteRec.photoBase64 = localRec.photoBase64 || null;
+                            mapById.set(remoteRec.id, remoteRec);
+                        }
+                        duplicatesMerged++;
+                    }
+                });
+
+                state.records = Array.from(mapById.values()).sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+                state.lastSync = new Date().toISOString();
+                saveToStorage(STORAGE_KEYS.RECORDS, state.records);
+                saveToStorage(STORAGE_KEYS.LAST_SYNC, state.lastSync);
+
+                summaryEl.textContent = `Sincronizzazione completata: ${recordsUploaded} caricate, ${photosUploaded} foto inviate, ${recordsDownloaded} scaricate, ${duplicatesMerged} duplicate ignorate/aggiornate.`;
+                summaryEl.className = "text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 p-2.5 rounded-xl text-center";
+                summaryEl.classList.remove('hidden');
+                showToast("Sincronizzazione Firebase completata!");
+                updateUIHeaders();
+                populatePositionFilter();
+                renderCatalogList();
+                renderRecordsList();
+            } catch (e) {
+                summaryEl.textContent = `Errore sincronizzazione: ${e.message}. I dati locali sono intatti.`;
+                summaryEl.className = "text-xs font-medium bg-red-50 text-red-800 border border-red-200 p-2.5 rounded-xl text-center";
+                summaryEl.classList.remove('hidden');
+                showToast("Errore sync Firebase (dati locali salvati).");
+            }
+
+            btn.disabled = false;
+            btn.classList.remove('opacity-70');
+        };
+
+        window.switchTab = function(tab) {
+            ['rileva', 'registrate', 'settings'].forEach(t => {
+                document.getElementById(`tab-${t}`)?.classList.toggle('hidden', t !== tab);
+            });
+            document.querySelectorAll('.tab-btn-desktop').forEach(btn => {
+                const active = btn.dataset.tabBtn === tab;
+                btn.classList.toggle('border-white', active);
+                btn.classList.toggle('text-white', active);
+                btn.classList.toggle('border-transparent', !active);
+                btn.classList.toggle('text-blue-100', !active);
+            });
+            document.querySelectorAll('.tab-btn-mobile').forEach(btn => {
+                const active = btn.dataset.tabBtn === tab;
+                btn.classList.toggle('text-blue-700', active);
+                btn.classList.toggle('font-bold', active);
+                btn.classList.toggle('text-slate-500', !active);
+                btn.classList.toggle('font-semibold', !active);
+            });
+            safeCreateIcons();
+        };
+
+        window.saveOperatorName = function() {
+            const val = document.getElementById('operator-name-input').value.trim();
+            if (!val) { showToast("Inserisci un nome operatore."); return; }
+            state.operator = val;
+            saveToStorage(STORAGE_KEYS.OPERATOR, val);
+            updateUIHeaders();
+            showToast("Operatore salvato!");
+        };
+
+        function updateUIHeaders() {
+            const opEl = document.getElementById('header-operator-name');
+            if (opEl) opEl.textContent = state.operator ? `Operatore: ${state.operator}` : 'Operatore non impostato';
+
+            const banner = document.getElementById('no-operator-banner');
+            if (banner) banner.classList.toggle('hidden', Boolean(state.operator));
+
+            document.querySelectorAll('.tab-count-badge').forEach(b => b.textContent = state.records.length);
+
+            const unsynced = state.records.filter(r => !r.synced).length;
+            const synced = state.records.length - unsynced;
+            const unsyncBadge = document.getElementById('unsynced-badge');
+            const unsyncCount = document.getElementById('unsynced-count');
+            if (unsyncBadge && unsyncCount) {
+                unsyncCount.textContent = unsynced;
+                unsyncBadge.classList.toggle('hidden', unsynced === 0);
+            }
+            const sUnsync = document.getElementById('settings-unsynced-count');
+            const sSync = document.getElementById('settings-synced-count');
+            if (sUnsync) sUnsync.textContent = unsynced;
+            if (sSync) sSync.textContent = synced;
+
+            const pill = document.getElementById('cloud-status-pill');
+            if (pill) {
+                const configured = Boolean(state.firebase.configJson);
+                pill.textContent = configured ? 'Configurato' : 'Non configurato';
+                pill.className = configured
+                    ? 'text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800'
+                    : 'text-xs font-bold px-2.5 py-1 rounded-full bg-slate-100 text-slate-600';
+            }
+
+            const lastSyncEl = document.getElementById('last-sync-info');
+            if (lastSyncEl) {
+                lastSyncEl.textContent = state.lastSync
+                    ? `Ultima sincronizzazione: ${new Date(state.lastSync).toLocaleString('it-IT')}`
+                    : 'Ultima sincronizzazione: mai';
+            }
+
+            const catPill = document.getElementById('catalog-count-pill');
+            if (catPill) catPill.textContent = `${state.catalog.length} articoli`;
+        }
+
+        function populatePositionFilter() {
+            const sel = document.getElementById('position-filter');
+            if (!sel) return;
+            const prev = sel.value;
+            const positions = Array.from(new Set(state.catalog.map(c => c.pos).filter(Boolean))).sort();
+            sel.innerHTML = `<option value="">Tutte le posizioni</option>` +
+                positions.map(p => `<option value="${escapeHTML(p)}">${escapeHTML(p)}</option>`).join('');
+            if (positions.includes(prev)) sel.value = prev;
+        }
+
+        window.clearSearch = function() {
+            const inp = document.getElementById('search-input');
+            if (inp) inp.value = '';
+            document.getElementById('clear-search-btn')?.classList.add('hidden');
+            renderCatalogList();
+        };
+
+        window.renderCatalogList = function() {
+            const q = (document.getElementById('search-input')?.value || '').trim().toLowerCase();
+            const posFilter = document.getElementById('position-filter')?.value || '';
+            document.getElementById('clear-search-btn')?.classList.toggle('hidden', !q);
+
+            const emptyState = document.getElementById('empty-catalog-state');
+            const statsBar = document.getElementById('catalog-stats-bar');
+            const listEl = document.getElementById('catalog-list');
+            if (!listEl) return;
+
+            if (state.catalog.length === 0) {
+                emptyState?.classList.remove('hidden');
+                statsBar?.classList.add('hidden');
+                listEl.innerHTML = '';
+                return;
+            }
+            emptyState?.classList.add('hidden');
+            statsBar?.classList.remove('hidden');
+
+            const detectedMap = new Map();
+            state.records.forEach(r => {
+                const prev = detectedMap.get(r.code) || { count: 0, totalQty: 0 };
+                prev.count += 1;
+                prev.totalQty += Number(r.qty) || 0;
+                detectedMap.set(r.code, prev);
+            });
+
+            const filtered = state.catalog.filter(item => {
+                if (posFilter && item.pos !== posFilter) return false;
+                if (!q) return true;
+                return [item.code, item.desc, item.pos, item.barcode].some(v => String(v || '').toLowerCase().includes(q));
+            });
+
+            document.getElementById('catalog-result-count').textContent = `${filtered.length} articoli`;
+
+            listEl.innerHTML = filtered.map(item => {
+                const det = detectedMap.get(item.code);
+                const badge = det
+                    ? `<span class="inline-flex items-center gap-1 bg-emerald-100 text-emerald-800 text-xs font-extrabold px-2.5 py-1 rounded-lg">✓ ${det.totalQty} ${escapeHTML(item.um)}</span>`
+                    : `<span class="text-xs font-semibold text-slate-400">Da rilevare</span>`;
+                return `
+                    <button onclick="openDetectModal('${encodeURIComponent(item.code)}')" class="w-full text-left bg-white hover:bg-blue-50/50 border border-slate-200 rounded-2xl p-3.5 shadow-xs transition flex items-center justify-between gap-3">
+                        <div class="min-w-0">
+                            <div class="flex items-center gap-2 flex-wrap">
+                                <span class="font-extrabold text-sm text-blue-700">${escapeHTML(item.code)}</span>
+                                <span class="text-xs font-semibold bg-slate-100 text-slate-700 px-2 py-0.5 rounded-md">${escapeHTML(item.pos || 'Senza pos.')}</span>
+                            </div>
+                            <p class="text-sm font-medium text-slate-800 truncate mt-1">${escapeHTML(item.desc)}</p>
+                        </div>
+                        <div class="shrink-0">${badge}</div>
+                    </button>
+                `;
+            }).join('');
+            safeCreateIcons();
+        };
+
+        window.openDetectModal = function(encodedCode) {
+            const code = decodeURIComponent(encodedCode);
+            const item = state.catalog.find(c => c.code === code);
+            if (!item) return;
+            state.activeCatalogItem = item;
+
+            document.getElementById('det-record-id').value = '';
+            document.getElementById('det-code').textContent = item.code;
+            document.getElementById('det-desc').textContent = item.desc;
+            document.getElementById('det-um').textContent = item.um || '-';
+            document.getElementById('det-expected-pos').textContent = item.pos || '-';
+            document.getElementById('det-qty').value = '';
+            document.getElementById('det-pos').value = item.pos || '';
+            document.getElementById('det-notes').value = '';
+            document.getElementById('det-submit-label').textContent = 'Salva Rilevazione';
+
+            const prevs = state.records.filter(r => r.code === item.code);
+            const alertEl = document.getElementById('det-already-alert');
+            if (prevs.length > 0) {
+                const total = prevs.reduce((s, r) => s + (Number(r.qty) || 0), 0);
+                document.getElementById('det-already-text').textContent = `Già rilevato ${prevs.length} volta/e per un totale di ${total} ${item.um || ''}.`;
+                alertEl.classList.remove('hidden');
+            } else {
+                alertEl.classList.add('hidden');
+            }
+
+            document.getElementById('detect-modal').classList.remove('hidden');
+            document.getElementById('det-qty').focus();
+            safeCreateIcons();
+        };
+
+        window.submitDetection = function(e) {
+            e.preventDefault();
+            const item = state.activeCatalogItem;
+            const editId = document.getElementById('det-record-id').value;
+            const qty = parseFloat(document.getElementById('det-qty').value);
+            const pos = document.getElementById('det-pos').value.trim();
+            const notes = document.getElementById('det-notes').value.trim();
+            const now = new Date().toISOString();
+
+            if (editId) {
+                const rec = state.records.find(r => r.id === editId);
+                if (rec) {
+                    rec.qty = qty;
+                    rec.detectedPos = pos;
+                    rec.notes = notes;
+                    rec.updatedAt = now;
+                    rec.synced = false;
+                }
+            } else if (item) {
+                state.records.unshift({
+                    id: `rec_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                    timestamp: now,
+                    updatedAt: now,
+                    operator: state.operator || 'Operatore',
+                    code: item.code,
+                    desc: item.desc,
+                    um: item.um || '',
+                    qty,
+                    expectedPos: item.pos || '',
+                    detectedPos: pos,
+                    barcode: item.barcode || '',
+                    notes,
+                    status: 'OK',
+                    photoBase64: null,
+                    photoUrl: '',
+                    photoName: '',
+                    synced: false
+                });
+            }
+
+            saveToStorage(STORAGE_KEYS.RECORDS, state.records);
+            closeModal('detect-modal');
+            renderCatalogList();
+            renderRecordsList();
+            updateUIHeaders();
+            showToast("Rilevazione salvata!");
+        };
+
+        window.openUnlistedModal = function() {
+            state.unlistedPhotoBase64 = null;
+            state.unlistedPhotoName = null;
+            ['unl-code', 'unl-um', 'unl-desc', 'unl-qty', 'unl-pos', 'unl-notes'].forEach(id => document.getElementById(id).value = '');
+            document.getElementById('unl-photo-preview').classList.add('hidden');
+            document.getElementById('unl-photo-label').textContent = 'Scatta o carica foto';
+            document.getElementById('unlisted-modal').classList.remove('hidden');
+            safeCreateIcons();
+        };
+
+        window.handleUnlistedPhoto = function(e) {
+            const file = e.target.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(ev) {
+                const img = new Image();
+                img.onload = function() {
+                    const canvas = document.createElement('canvas');
+                    const maxW = 1024;
+                    const scale = Math.min(1, maxW / img.width);
+                    canvas.width = img.width * scale;
+                    canvas.height = img.height * scale;
+                    canvas.getContext('2d').drawImage(img, 0, 0, canvas.width, canvas.height);
+                    const compressed = canvas.toDataURL('image/jpeg', 0.78);
+                    state.unlistedPhotoBase64 = compressed;
+                    state.unlistedPhotoName = `${Date.now()}.jpg`;
+                    const prev = document.getElementById('unl-photo-preview');
+                    prev.src = compressed;
+                    prev.classList.remove('hidden');
+                    document.getElementById('unl-photo-label').textContent = 'Foto pronta';
+                };
+                img.src = ev.target.result;
+            };
+            reader.readAsDataURL(file);
+        };
+
+        window.submitUnlisted = function(e) {
+            e.preventDefault();
+            if (!state.unlistedPhotoBase64) {
+                showToast("La foto è obbligatoria per gli articoli non in elenco.");
+                return;
+            }
+            const code = document.getElementById('unl-code').value.trim();
+            const now = new Date().toISOString();
+            state.records.unshift({
+                id: `unl_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+                timestamp: now,
+                updatedAt: now,
+                operator: state.operator || 'Operatore',
+                code,
+                desc: document.getElementById('unl-desc').value.trim(),
+                um: document.getElementById('unl-um').value.trim(),
+                qty: parseFloat(document.getElementById('unl-qty').value),
+                expectedPos: '',
+                detectedPos: document.getElementById('unl-pos').value.trim(),
+                barcode: '',
+                notes: document.getElementById('unl-notes').value.trim(),
+                status: 'DA VERIFICARE',
+                photoBase64: state.unlistedPhotoBase64,
+                photoUrl: '',
+                photoName: state.unlistedPhotoName || `${code}.jpg`,
+                synced: false
+            });
+            saveToStorage(STORAGE_KEYS.RECORDS, state.records);
+            closeModal('unlisted-modal');
+            renderRecordsList();
+            updateUIHeaders();
+            showToast("Articolo salvato come DA VERIFICARE!");
+        };
+
+        window.handleBarcodePhoto = async function(e) {
+            const file = e.target.files?.[0];
+            e.target.value = '';
+            if (!file) return;
+            const statusEl = document.getElementById('barcode-status');
+            statusEl.className = "text-sm px-3 py-2 rounded-xl font-medium bg-blue-50 text-blue-800";
+            statusEl.textContent = "Lettura barcode dalla foto in corso...";
+            statusEl.classList.remove('hidden');
+
+            try {
+                const bitmap = await createImageBitmap(file);
+                let codeValue = '';
+                if ('BarcodeDetector' in window) {
+                    const detector = new BarcodeDetector({ formats: ['ean_13', 'ean_8', 'code_128', 'code_39', 'upc_a', 'upc_e', 'qr_code'] });
+                    const results = await detector.detect(bitmap);
+                    if (results.length > 0) codeValue = results[0].rawValue;
+                }
+                if (!codeValue && window.ZXing) {
+                    const url = URL.createObjectURL(file);
+                    const reader = new ZXing.BrowserMultiFormatReader();
+                    const res = await reader.decodeFromImageUrl(url);
+                    codeValue = res?.getText() || '';
+                    URL.revokeObjectURL(url);
+                }
+                if (!codeValue) {
+                    statusEl.className = "text-sm px-3 py-2 rounded-xl font-medium bg-amber-50 text-amber-800";
+                    statusEl.textContent = "Nessun barcode rilevato nella foto. Riprova con un'immagine più nitida.";
+                    return;
+                }
+                document.getElementById('search-input').value = codeValue;
+                renderCatalogList();
+                const match = state.catalog.find(c => String(c.barcode || '').trim() === codeValue.trim() || String(c.code || '').trim() === codeValue.trim());
+                if (match) {
+                    statusEl.className = "text-sm px-3 py-2 rounded-xl font-semibold bg-emerald-50 text-emerald-800";
+                    statusEl.textContent = `Barcode ${codeValue} trovato: ${match.code} — ${match.desc}`;
+                    openDetectModal(encodeURIComponent(match.code));
+                } else {
+                    statusEl.className = "text-sm px-3 py-2 rounded-xl font-medium bg-amber-50 text-amber-800";
+                    statusEl.textContent = `Barcode letto: ${codeValue} (non presente in anagrafica).`;
+                }
+            } catch (_) {
+                statusEl.className = "text-sm px-3 py-2 rounded-xl font-medium bg-red-50 text-red-800";
+                statusEl.textContent = "Errore durante la lettura del barcode.";
+            }
+        };
+
+        window.setRecordFilter = function(f) {
+            state.recordFilter = f;
+            document.querySelectorAll('.rec-filter-chip').forEach(ch => {
+                const active = ch.dataset.recFilter === f;
+                ch.className = active
+                    ? 'rec-filter-chip shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold bg-blue-600 text-white'
+                    : 'rec-filter-chip shrink-0 px-3.5 py-1.5 rounded-full text-xs font-bold bg-slate-100 text-slate-700';
+            });
+            renderRecordsList();
+        };
+
+        window.renderRecordsList = function() {
+            const q = (document.getElementById('records-search-input')?.value || '').trim().toLowerCase();
+            const listEl = document.getElementById('records-list');
+            const emptyEl = document.getElementById('records-empty-state');
+            if (!listEl) return;
+
+            const filtered = state.records.filter(r => {
+                if (state.recordFilter === 'unlisted' && r.status !== 'DA VERIFICARE') return false;
+                if (state.recordFilter === 'unsynced' && r.synced) return false;
+                if (state.recordFilter === 'synced' && !r.synced) return false;
+                if (!q) return true;
+                return [r.code, r.desc, r.detectedPos, r.operator, r.notes].some(v => String(v || '').toLowerCase().includes(q));
+            });
+
+            emptyEl?.classList.toggle('hidden', filtered.length > 0);
+            listEl.innerHTML = filtered.map(r => {
+                const statusBadge = r.status === 'DA VERIFICARE'
+                    ? `<span class="bg-amber-100 text-amber-800 text-[10px] font-extrabold px-2 py-0.5 rounded-md">DA VERIFICARE</span>`
+                    : `<span class="bg-emerald-100 text-emerald-800 text-[10px] font-extrabold px-2 py-0.5 rounded-md">OK</span>`;
+                const syncBadge = r.synced
+                    ? `<span class="bg-sky-100 text-sky-800 text-[10px] font-bold px-2 py-0.5 rounded-md">Cloud</span>`
+                    : `<span class="bg-slate-200 text-slate-700 text-[10px] font-bold px-2 py-0.5 rounded-md">Locale</span>`;
+                const thumb = r.photoBase64 || r.photoUrl
+                    ? `<img src="${escapeHTML(r.photoBase64 || r.photoUrl)}" class="w-16 h-16 object-cover rounded-xl border border-slate-200 shrink-0">`
+                    : '';
+                return `
+                    <div class="bg-white border border-slate-200 rounded-2xl p-3.5 shadow-xs flex items-start justify-between gap-3">
+                        <div class="flex gap-3 min-w-0">
+                            ${thumb}
+                            <div class="min-w-0">
+                                <div class="flex items-center gap-1.5 flex-wrap">
+                                    <span class="font-extrabold text-sm text-slate-900">${escapeHTML(r.code)}</span>
+                                    ${statusBadge}
+                                    ${syncBadge}
+                                </div>
+                                <p class="text-xs text-slate-600 truncate mt-0.5">${escapeHTML(r.desc)}</p>
+                                <p class="text-xs font-bold text-blue-700 mt-1">Qtà: ${r.qty} ${escapeHTML(r.um)} • Pos: ${escapeHTML(r.detectedPos)}</p>
+                                <p class="text-[11px] text-slate-400 mt-0.5">${escapeHTML(r.operator)} • ${new Date(r.timestamp).toLocaleString('it-IT')}</p>
+                            </div>
+                        </div>
+                        <div class="flex flex-col gap-1 shrink-0">
+                            <button onclick="editRecord('${r.id}')" class="p-2 bg-slate-100 hover:bg-blue-100 text-slate-700 hover:text-blue-700 rounded-xl"><i data-lucide="pencil" class="w-4 h-4"></i></button>
+                            <button onclick="deleteRecord('${r.id}')" class="p-2 bg-slate-100 hover:bg-red-100 text-slate-700 hover:text-red-700 rounded-xl"><i data-lucide="trash-2" class="w-4 h-4"></i></button>
+                        </div>
+                    </div>
+                `;
+            }).join('');
+            safeCreateIcons();
+        };
+
+        window.editRecord = function(id) {
+            const rec = state.records.find(r => r.id === id);
+            if (!rec) return;
+            state.activeCatalogItem = null;
+            document.getElementById('det-record-id').value = rec.id;
+            document.getElementById('det-code').textContent = rec.code;
+            document.getElementById('det-desc').textContent = rec.desc;
+            document.getElementById('det-um').textContent = rec.um || '-';
+            document.getElementById('det-expected-pos').textContent = rec.expectedPos || '-';
+            document.getElementById('det-qty').value = rec.qty;
+            document.getElementById('det-pos').value = rec.detectedPos || '';
+            document.getElementById('det-notes').value = rec.notes || '';
+            document.getElementById('det-already-alert').classList.add('hidden');
+            document.getElementById('det-submit-label').textContent = 'Aggiorna Rilevazione';
+            document.getElementById('detect-modal').classList.remove('hidden');
+        };
+
+        window.deleteRecord = async function(id) {
+            if (!confirm("Eliminare questa rilevazione?")) return;
+            state.records = state.records.filter(r => r.id !== id);
+            saveToStorage(STORAGE_KEYS.RECORDS, state.records);
+            if (navigator.onLine && state.firebase.configJson) {
+                try {
+                    const { db } = await initFirebaseInstance();
+                    await deleteDoc(doc(db, state.firebase.collection || 'rilevazioni_inventario', id));
+                } catch (_) {}
+            }
+            renderCatalogList();
+            renderRecordsList();
+            updateUIHeaders();
+            showToast("Rilevazione eliminata.");
+        };
+
+        window.handleCSVFileSelected = function(event) {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                const buffer = e.target.result;
+                let encoding = 'utf-8';
+                let text = new TextDecoder('utf-8').decode(buffer);
+                if (text.includes('\uFFFD')) {
+                    encoding = 'windows-1252';
+                    text = new TextDecoder('windows-1252').decode(buffer);
+                }
+                const lines = text.split(/\r?\n/).filter(l => l.trim().length > 0);
+                if (lines.length < 2) { showToast("CSV vuoto o non valido."); return; }
+                const first = lines[0];
+                const sep = (first.split(';').length >= first.split(',').length)
+                    ? (first.split(';').length >= first.split('\t').length ? ';' : '\t')
+                    : ',';
+                const headers = first.split(sep).map(h => h.replace(/^"|"$/g, '').trim());
+                const rows = lines.slice(1).map(l => l.split(sep).map(c => c.replace(/^"|"$/g, '').trim()));
+                state.parsedCSV = { headers, rows, sep, encoding };
+                document.getElementById('csv-meta-info').textContent = `Sep: "${sep === '\t' ? 'TAB' : sep}" • ${encoding.toUpperCase()} • ${rows.length} righe`;
+                ['map-code', 'map-desc', 'map-um', 'map-pos', 'map-barcode'].forEach(sid => {
+                    const el = document.getElementById(sid);
+                    el.innerHTML = `<option value="-1">-- Nessuna --</option>` + headers.map((h, i) => `<option value="${i}">${escapeHTML(h)}</option>`).join('');
+                });
+                headers.forEach((h, i) => {
+                    const u = h.toUpperCase();
+                    if (u.includes('COD')) document.getElementById('map-code').value = i;
+                    else if (u.includes('DESC')) document.getElementById('map-desc').value = i;
+                    else if (u.includes('UNMIS') || u === 'UM' || u.includes('MIS')) document.getElementById('map-um').value = i;
+                    else if (u.includes('UBIC') || u.includes('POS')) document.getElementById('map-pos').value = i;
+                    else if (u.includes('BAR') || u.includes('EAN')) document.getElementById('map-barcode').value = i;
+                });
+                document.getElementById('csv-mapping-box').classList.remove('hidden');
+            };
+            reader.readAsArrayBuffer(file);
+            event.target.value = '';
+        };
+
+        window.confirmCSVImport = function() {
+            const cIdx = parseInt(document.getElementById('map-code').value);
+            const dIdx = parseInt(document.getElementById('map-desc').value);
+            const uIdx = parseInt(document.getElementById('map-um').value);
+            const pIdx = parseInt(document.getElementById('map-pos').value);
+            const bIdx = parseInt(document.getElementById('map-barcode').value);
+            if (cIdx < 0 || dIdx < 0) { showToast("Seleziona almeno Codice e Descrizione."); return; }
+            state.catalog = state.parsedCSV.rows
+                .filter(r => r[cIdx] && r[cIdx].trim() !== '')
+                .map(r => ({
+                    code: r[cIdx] || '',
+                    desc: r[dIdx] || '',
+                    um: uIdx >= 0 ? (r[uIdx] || '') : '',
+                    pos: pIdx >= 0 ? (r[pIdx] || '') : '',
+                    barcode: bIdx >= 0 ? (r[bIdx] || '') : ''
+                }));
+            saveToStorage(STORAGE_KEYS.CATALOG, state.catalog);
+            document.getElementById('csv-mapping-box').classList.add('hidden');
+            populatePositionFilter();
+            renderCatalogList();
+            updateUIHeaders();
+            showToast(`Importati ${state.catalog.length} articoli!`);
+        };
+
+        window.loadSampleData = function() {
+            state.catalog = [
+                { code: 'VIT-M6-20', desc: 'Vite testa esagonale M6x20 zincata', um: 'PZ', pos: 'A-01-01', barcode: '8001234567890' },
+                { code: 'DAD-M6', desc: 'Dado autobloccante M6 acciaio', um: 'PZ', pos: 'A-01-01', barcode: '8001234567891' },
+                { code: 'CAV-3X15', desc: 'Cavo elettrico FG16 3x1.5mmq', um: 'MT', pos: 'B-02-01', barcode: '8001234567892' },
+                { code: 'INT-16A', desc: 'Interruttore magnetotermico 16A 2P', um: 'PZ', pos: 'B-02-02', barcode: '8001234567893' },
+                { code: 'GUA-L-10', desc: 'Guanti da lavoro antitaglio tg L', um: 'PA', pos: 'C-01-01', barcode: '8001234567894' },
+                { code: 'NAS-ISO-N', desc: 'Nastro isolante nero 19mmx25m', um: 'PZ', pos: 'C-01-02', barcode: '8001234567895' }
+            ];
+            saveToStorage(STORAGE_KEYS.CATALOG, state.catalog);
+            populatePositionFilter();
+            renderCatalogList();
+            updateUIHeaders();
+            showToast("Dati di esempio caricati!");
+            switchTab('rileva');
+        };
+
+        window.exportItalianCSV = function() {
+            if (state.records.length === 0) { showToast("Nessuna rilevazione da esportare."); return; }
+            const headers = ['ID', 'Data/Ora', 'Operatore', 'Codice', 'Descrizione', 'U.M.', 'Quantità', 'Posizione Prevista', 'Posizione Rilevata', 'Note', 'Stato', 'Nome File Foto'];
+            const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`;
+            const rows = state.records.map(r => [
+                r.id, new Date(r.timestamp).toLocaleString('it-IT'), r.operator, r.code, r.desc, r.um,
+                String(r.qty).replace('.', ','), r.expectedPos, r.detectedPos, r.notes, r.status, r.photoName || ''
+            ].map(esc).join(';'));
+            downloadBlob(new Blob(['\uFEFF' + headers.map(esc).join(';') + '\r\n' + rows.join('\r\n')], { type: 'text/csv;charset=utf-8;' }), `inventario_${formatDateFile()}.csv`);
+        };
+
+        window.exportPhotosZIP = async function() {
+            const withPhotos = state.records.filter(r => r.photoBase64);
+            if (withPhotos.length === 0) { showToast("Nessuna foto presente."); return; }
+            const zip = new JSZip();
+            withPhotos.forEach(r => zip.file(r.photoName || `${r.code}_${r.id}.jpg`, r.photoBase64.split(',')[1], { base64: true }));
+            downloadBlob(await zip.generateAsync({ type: 'blob' }), `foto_inventario_${formatDateFile()}.zip`);
+        };
+
+        window.exportBackupJSON = function() {
+            const backup = { version: 1, exportedAt: new Date().toISOString(), operator: state.operator, catalog: state.catalog, records: state.records };
+            downloadBlob(new Blob([JSON.stringify(backup)], { type: 'application/json' }), `backup_inventario_${formatDateFile()}.json`);
+        };
+
+        window.restoreBackupJSON = function(event) {
+            const file = event.target.files?.[0];
+            if (!file) return;
+            const reader = new FileReader();
+            reader.onload = function(e) {
+                try {
+                    const data = JSON.parse(e.target.result);
+                    if (Array.isArray(data.catalog)) state.catalog = data.catalog;
+                    if (Array.isArray(data.records)) state.records = data.records;
+                    if (typeof data.operator === 'string') state.operator = data.operator;
+                    saveToStorage(STORAGE_KEYS.CATALOG, state.catalog);
+                    saveToStorage(STORAGE_KEYS.RECORDS, state.records);
+                    saveToStorage(STORAGE_KEYS.OPERATOR, state.operator);
+                    populatePositionFilter();
+                    renderCatalogList();
+                    renderRecordsList();
+                    updateUIHeaders();
+                    showToast("Backup JSON ripristinato!");
+                } catch (_) { showToast("File JSON non valido."); }
+            };
+            reader.readAsText(file);
+            event.target.value = '';
+        };
+
+        window.generateWorkPlan = function() {
+            if (state.catalog.length === 0) { showToast("Carica prima l'anagrafica CSV."); return; }
+            const n = Math.max(1, parseInt(document.getElementById('num-operators-input').value) || 1);
+            const groups = {};
+            state.catalog.forEach(item => {
+                const pos = item.pos || 'SENZA POS';
+                if (!groups[pos]) groups[pos] = [];
+                groups[pos].push(item);
+            });
+            const sortedGroups = Object.entries(groups).sort((a, b) => b[1].length - a[1].length);
+            const operators = Array.from({ length: n }, (_, i) => ({ name: `Operatore ${i + 1}`, positions: [], items: [] }));
+            sortedGroups.forEach(([pos, items]) => {
+                operators.sort((a, b) => a.items.length - b.items.length);
+                operators[0].positions.push(pos);
+                operators[0].items.push(...items);
+            });
+            state.workPlan = operators.sort((a, b) => a.name.localeCompare(b.name));
+            document.getElementById('work-plan-cards').innerHTML = state.workPlan.map(op => `
+                <div class="bg-slate-50 border border-slate-200 p-3 rounded-xl">
+                    <p class="font-bold text-sm text-slate-800">${op.name}</p>
+                    <p class="text-xs text-slate-600 mt-0.5"><strong>${op.positions.length}</strong> posizioni • <strong>${op.items.length}</strong> codici</p>
+                </div>
+            `).join('');
+            document.getElementById('work-plan-preview').classList.remove('hidden');
+        };
+
+        window.exportWorkPlanExcel = function() {
+            if (!state.workPlan.length) return;
+            const wb = XLSX.utils.book_new();
+            const summaryData = state.workPlan.map(op => ({
+                Operatore: op.name,
+                'Numero Posizioni': op.positions.length,
+                'Numero Codici': op.items.length,
+                'Posizioni Assegnate': op.positions.sort().join(', ')
+            }));
+            XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryData), 'Riepilogo');
+            state.workPlan.forEach(op => {
+                const sheetRows = op.items.map(it => ({
+                    Posizione: it.pos, Codice: it.code, Descrizione: it.desc, 'U.M.': it.um, Barcode: it.barcode || '', 'Quantità Rilevata': ''
+                }));
+                XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(sheetRows), op.name.slice(0, 31));
+            });
+            XLSX.writeFile(wb, `piano_inventario_${formatDateFile()}.xlsx`);
+        };
+
+        window.openResetModal = function(mode) {
+            state.resetMode = mode;
+            document.getElementById('reset-confirm-input').value = '';
+            document.getElementById('reset-modal-desc').textContent = mode === 'all'
+                ? 'Stai per eliminare sia tutte le rilevazioni locali sia l\'anagrafica caricata.'
+                : 'Stai per eliminare tutte le rilevazioni locali.';
+            document.getElementById('reset-modal').classList.remove('hidden');
+        };
+
+        window.executeReset = function() {
+            if (document.getElementById('reset-confirm-input').value.trim().toUpperCase() !== 'AZZERA') {
+                showToast('Scrivi esattamente "AZZERA".');
+                return;
+            }
+            state.records = [];
+            saveToStorage(STORAGE_KEYS.RECORDS, []);
+            if (state.resetMode === 'all') {
+                state.catalog = [];
+                saveToStorage(STORAGE_KEYS.CATALOG, []);
+            }
+            closeModal('reset-modal');
+            populatePositionFilter();
+            renderCatalogList();
+            renderRecordsList();
+            updateUIHeaders();
+            showToast("Dati azzerati.");
+        };
+
+        window.closeModal = function(id) { document.getElementById(id)?.classList.add('hidden'); };
+        function escapeHTML(str) { return String(str ?? '').replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m])); }
+        function formatDateFile() { return new Date().toISOString().slice(0, 10); }
+        function downloadBlob(blob, filename) {
+            const url = URL.createObjectURL(blob);
+            const a = document.createElement('a');
+            a.href = url; a.download = filename; a.click();
+            setTimeout(() => URL.revokeObjectURL(url), 1000);
+        }
+
+        document.getElementById('search-input')?.addEventListener('input', renderCatalogList);
+
+        window.addEventListener('DOMContentLoaded', () => {
+            loadFromStorage();
+            populatePositionFilter();
+            renderCatalogList();
+            renderRecordsList();
+            updateUIHeaders();
+            safeCreateIcons();
+        });
+    </script>
+</body>
+</html>
