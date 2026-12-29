@@ -966,122 +966,6 @@ service firebase.storage {
             btn.classList.remove('opacity-70');
         };
 
-        window.syncWithCloud = async function() {
-            const summaryEl = document.getElementById('sync-summary-box');
-            summaryEl.classList.add('hidden');
-
-            if (!state.firebase.configJson) {
-                showToast("Configura prima il JSON di Firebase.");
-                return;
-            }
-            if (!navigator.onLine) {
-                showToast("Sei offline: i dati restano salvati in locale.");
-                return;
-            }
-
-            const btn = document.getElementById('sync-cloud-btn');
-            btn.disabled = true;
-            btn.classList.add('opacity-70');
-
-            let photosUploaded = 0, recordsUploaded = 0, recordsDownloaded = 0, duplicatesMerged = 0;
-
-            try {
-                const { db, storage } = await initFirebaseInstance();
-                const colName = state.firebase.collection || 'rilevazioni_inventario';
-                const campaign = state.firebase.campaign || 'default';
-                const toUpload = state.records.filter(r => !r.synced);
-
-                for (const rec of toUpload) {
-                    if (rec.photoBase64 && !rec.photoUrl && storage) {
-                        rec.photoUrl = await uploadPhotoToFirebase(storage, rec);
-                        photosUploaded++;
-                    }
-                }
-
-                for (const r of toUpload) {
-                    await setDoc(doc(db, colName, r.id), {
-                        id: r.id,
-                        campagna: campaign,
-                        operatore: r.operator || '',
-                        codice: r.code,
-                        descrizione: r.desc || '',
-                        um: r.um || '',
-                        quantita: Number(r.qty) || 0,
-                        posizione_prevista: r.expectedPos || '',
-                        posizione_rilevata: r.detectedPos || '',
-                        barcode: r.barcode || '',
-                        note: r.notes || '',
-                        stato: r.status || 'OK',
-                        foto_url: r.photoUrl || '',
-                        data_ora: r.timestamp || new Date().toISOString(),
-                        updated_at: r.updatedAt || r.timestamp || new Date().toISOString()
-                    }, { merge: true });
-                    r.synced = true;
-                    recordsUploaded++;
-                }
-
-                const snapshot = await getDocs(query(collection(db, colName), where('campagna', '==', campaign)));
-                const mapById = new Map();
-                state.records.forEach(r => mapById.set(r.id, r));
-
-                snapshot.forEach(docSnap => {
-                    const row = docSnap.data();
-                    const remoteRec = {
-                        id: row.id || docSnap.id,
-                        timestamp: row.data_ora || row.updated_at || new Date().toISOString(),
-                        updatedAt: row.updated_at || row.data_ora || new Date().toISOString(),
-                        operator: row.operatore || '',
-                        code: row.codice || '',
-                        desc: row.descrizione || '',
-                        um: row.um || '',
-                        qty: Number(row.quantita) || 0,
-                        expectedPos: row.posizione_prevista || '',
-                        detectedPos: row.posizione_rilevata || '',
-                        barcode: row.barcode || '',
-                        notes: row.note || '',
-                        status: row.stato || 'OK',
-                        photoBase64: null,
-                        photoUrl: row.foto_url || '',
-                        photoName: '',
-                        synced: true
-                    };
-                    if (!mapById.has(remoteRec.id)) {
-                        mapById.set(remoteRec.id, remoteRec);
-                        recordsDownloaded++;
-                    } else {
-                        const localRec = mapById.get(remoteRec.id);
-                        if (new Date(remoteRec.updatedAt || 0) > new Date(localRec.updatedAt || 0)) {
-                            remoteRec.photoBase64 = localRec.photoBase64 || null;
-                            mapById.set(remoteRec.id, remoteRec);
-                        }
-                        duplicatesMerged++;
-                    }
-                });
-
-                state.records = Array.from(mapById.values()).sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
-                state.lastSync = new Date().toISOString();
-                saveToStorage(STORAGE_KEYS.RECORDS, state.records);
-                saveToStorage(STORAGE_KEYS.LAST_SYNC, state.lastSync);
-
-                summaryEl.textContent = `Sincronizzazione completata: ${recordsUploaded} caricate, ${photosUploaded} foto inviate, ${recordsDownloaded} scaricate, ${duplicatesMerged} duplicate ignorate/aggiornate.`;
-                summaryEl.className = "text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 p-2.5 rounded-xl text-center";
-                summaryEl.classList.remove('hidden');
-                showToast("Sincronizzazione Firebase completata!");
-                updateUIHeaders();
-                populatePositionFilter();
-                renderCatalogList();
-                renderRecordsList();
-            } catch (e) {
-                summaryEl.textContent = `Errore sincronizzazione: ${e.message}. I dati locali sono intatti.`;
-                summaryEl.className = "text-xs font-medium bg-red-50 text-red-800 border border-red-200 p-2.5 rounded-xl text-center";
-                summaryEl.classList.remove('hidden');
-                showToast("Errore sync Firebase (dati locali salvati).");
-            }
-
-            btn.disabled = false;
-            btn.classList.remove('opacity-70');
-        };
-
         window.switchTab = function(tab) {
             ['rileva', 'registrate', 'settings'].forEach(t => {
                 document.getElementById(`tab-${t}`)?.classList.toggle('hidden', t !== tab);
@@ -1574,19 +1458,27 @@ service firebase.storage {
             const pIdx = parseInt(document.getElementById('map-pos').value);
             const bIdx = parseInt(document.getElementById('map-barcode').value);
             if (cIdx < 0 || dIdx < 0) { showToast("Seleziona almeno Codice e Descrizione."); return; }
-            state.catalog = state.parsedCSV.rows
-                .filter(r => r[cIdx] && r[cIdx].trim() !== '')
-                .map(r => ({
+
+            const rawRows = state.parsedCSV.rows.filter(r => r[cIdx] && r[cIdx].trim() !== '');
+            setSyncProgress(true, 'Elaborazione anagrafica CSV...', 0, rawRows.length || 1);
+
+            state.catalog = rawRows.map((r, idx) => {
+                if (idx % 1000 === 0) {
+                    setSyncProgress(true, 'Elaborazione anagrafica CSV...', idx + 1, rawRows.length);
+                }
+                return {
                     code: r[cIdx] || '',
                     desc: r[dIdx] || '',
                     um: uIdx >= 0 ? (r[uIdx] || '') : '',
                     pos: pIdx >= 0 ? (r[pIdx] || '') : '',
                     barcode: bIdx >= 0 ? (r[bIdx] || '') : ''
-                }));
+                };
+            });
             const nowIso = new Date().toISOString();
             state.catalogMeta = { updatedAt: nowIso, syncedAt: null, count: state.catalog.length };
             saveToStorage(STORAGE_KEYS.CATALOG, state.catalog);
             saveToStorage(STORAGE_KEYS.CATALOG_META, state.catalogMeta);
+            setSyncProgress(false);
             document.getElementById('csv-mapping-box').classList.add('hidden');
             populatePositionFilter();
             renderCatalogList();
