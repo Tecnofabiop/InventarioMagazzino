@@ -514,11 +514,7 @@ service firebase.storage {
             parsedCSV: null,
             workPlan: [],
             resetMode: 'records',
-            firebase: {
-                configJson: '',
-                collection: 'rilevazioni_inventario',
-                campaign: 'default'
-            }
+            firebase: { ...DEFAULT_FIREBASE_CONFIG }
         };
 
         let fbApp = null;
