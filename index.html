@@ -9,7 +9,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-    <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>
+    <script src="https://unpkg.com/lucide@latest/dist/umd/lucide.min.js"></script>w
     <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
     <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
     <script src="https://unpkg.com/@zxing/library@0.20.0/umd/index.min.js"></script>
@@ -267,6 +267,9 @@ service cloud.firestore {
     match /rilevazioni_inventario/{docId} {
       allow read, write: if true;
     }
+    match /rilevazioni_inventario_cataloghi/{docId} {
+      allow read, write: if true;
+    }
   }
 }
 
@@ -482,7 +485,7 @@ service firebase.storage {
 
     <script type="module">
         import { initializeApp, getApps, deleteApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getFirestore, collection, doc, setDoc, writeBatch, getDocs, deleteDoc, query, where, limit } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getFirestore, collection, doc, writeBatch, getDocs, deleteDoc, query, where, limit } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadString, getDownloadURL } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-storage.js";
 
         const STORAGE_KEYS = {
@@ -493,7 +496,9 @@ service firebase.storage {
             LAST_SYNC: 'inv_last_sync_v1',
             FIREBASE_CFG: 'inv_firebase_cfg_v1'
         };
-       const DEFAULT_FIREBASE_CONFIG = {
+
+        // INCOLLA QUI IL TUO JSON DI FIREBASE (tra i due apici `...`) per evitarne l'inserimento su ogni smartphone.
+        const DEFAULT_FIREBASE_CONFIG = {
     		configJson: `{ apiKey: "AIzaSyB8HSabBwntFp2NVAHt5756FczYX0ESrxc",  authDomain: "inventario-magazzinotfg.firebaseapp.com",
   				projectId: "inventario-magazzinotfg",
   				storageBucket: "inventario-magazzinotfg.firebasestorage.app",
@@ -542,7 +547,7 @@ service firebase.storage {
             try {
                 localStorage.setItem(key, JSON.stringify(value));
                 document.getElementById('storage-warning')?.classList.add('hidden');
-            } catch (err) {
+            } catch (_) {
                 const warn = document.getElementById('storage-warning');
                 const text = document.getElementById('storage-warning-text');
                 if (warn && text) {
@@ -550,6 +555,10 @@ service firebase.storage {
                     warn.classList.remove('hidden');
                 }
             }
+        }
+
+        function getEffectiveConfigJson() {
+            return (state.firebase.configJson || DEFAULT_FIREBASE_CONFIG.configJson || '').trim();
         }
 
         function loadFromStorage() {
@@ -561,45 +570,61 @@ service firebase.storage {
                 state.lastSync = JSON.parse(localStorage.getItem(STORAGE_KEYS.LAST_SYNC) || 'null');
                 const fbCfg = JSON.parse(localStorage.getItem(STORAGE_KEYS.FIREBASE_CFG) || 'null');
                 if (fbCfg && typeof fbCfg === 'object') {
-                    state.firebase = { ...state.firebase, ...fbCfg };
+                    state.firebase = {
+                        ...DEFAULT_FIREBASE_CONFIG,
+                        ...fbCfg,
+                        configJson: (fbCfg.configJson || '').trim() || DEFAULT_FIREBASE_CONFIG.configJson,
+                        collection: (fbCfg.collection || '').trim() || DEFAULT_FIREBASE_CONFIG.collection,
+                        campaign: (fbCfg.campaign || '').trim() || DEFAULT_FIREBASE_CONFIG.campaign
+                    };
+                } else {
+                    state.firebase = { ...DEFAULT_FIREBASE_CONFIG };
                 }
-            } catch (_) {}
+            } catch (_) {
+                state.firebase = { ...DEFAULT_FIREBASE_CONFIG };
+            }
 
             const opInput = document.getElementById('operator-name-input');
             if (opInput) opInput.value = state.operator;
             const cfgArea = document.getElementById('fb-config-json');
-            if (cfgArea) cfgArea.value = state.firebase.configJson || '';
+            if (cfgArea) cfgArea.value = getEffectiveConfigJson();
             const colInput = document.getElementById('fb-collection');
-            if (colInput) colInput.value = state.firebase.collection || 'rilevazioni_inventario';
+            if (colInput) colInput.value = state.firebase.collection || DEFAULT_FIREBASE_CONFIG.collection || 'rilevazioni_inventario';
             const campInput = document.getElementById('fb-campaign');
-            if (campInput) campInput.value = state.firebase.campaign || 'default';
+            if (campInput) campInput.value = state.firebase.campaign || DEFAULT_FIREBASE_CONFIG.campaign || 'default';
         }
 
         function parseFirebaseConfigText(raw) {
-            const trimmed = raw.trim().replace(/;\s*$/, '');
+            const cleaned = String(raw || '')
+                .trim()
+                .replace(/^(?:export\s+)?(?:const|let|var)\s+firebaseConfig\s*=\s*/i, '')
+                .replace(/\/\*[\s\S]*?\*\//g, '')
+                .replace(/(^|[^:])\/\/.*$/gm, '$1')
+                .replace(/;\s*$/, '');
+            if (!cleaned) return null;
+
             try {
-                return JSON.parse(trimmed);
+                return JSON.parse(cleaned);
             } catch (_) {
-                const normalized = trimmed
-                    .replace(/([{,]\s*)([a-zA-Z0-9_]+)\s*:/g, '$1"$2":')
-                    .replace(/'([^']*)'/g, '"$1"')
+                // Converte chiavi non quotate (es. `apiKey: "..."`) e rimuove virgole finali
+                const normalized = cleaned
+                    .replace(/^\s*\{/, '{')
+                    .replace(/\}\s*$/, '}')
+                    .replace(/(^|[{,\s])([a-zA-Z0-9_-]+)\s*:/g, '$1"$2":')
+                    .replace(/'([^'\\]*(\\.[^'\\]*)*)'/g, (_, inner) => `"${inner.replace(/"/g, '\\"')}"`)
                     .replace(/,\s*([}\]])/g, '$1');
                 return JSON.parse(normalized);
             }
         }
 
         window.saveFirebaseConfig = function() {
-            const configJson = document.getElementById('fb-config-json').value.trim();
-            const collectionName = (document.getElementById('fb-collection').value || 'rilevazioni_inventario').trim();
-            const campaign = (document.getElementById('fb-campaign').value || 'default').trim();
+            const configJson = (document.getElementById('fb-config-json').value || '').trim() || DEFAULT_FIREBASE_CONFIG.configJson;
+            const collectionName = (document.getElementById('fb-collection').value || DEFAULT_FIREBASE_CONFIG.collection || 'rilevazioni_inventario').trim();
+            const campaign = (document.getElementById('fb-campaign').value || DEFAULT_FIREBASE_CONFIG.campaign || 'default').trim();
 
-            if (!configJson) {
-                showToast("Incolla prima il firebaseConfig.");
-                return;
-            }
             try {
                 const parsed = parseFirebaseConfigText(configJson);
-                if (!parsed.apiKey || !parsed.projectId) {
+                if (!parsed || !parsed.apiKey || !parsed.projectId) {
                     showToast("Mancano apiKey o projectId nella configurazione.");
                     return;
                 }
@@ -615,7 +640,7 @@ service firebase.storage {
         };
 
         async function initFirebaseInstance() {
-            const raw = (state.firebase.configJson || '').trim();
+            const raw = getEffectiveConfigJson();
             if (!raw) throw new Error("Incolla prima il firebaseConfig.");
             let cfg;
             try {
@@ -713,7 +738,7 @@ service firebase.storage {
             const syncBtn = document.getElementById('sync-cloud-btn');
             summaryEl.classList.add('hidden');
 
-            if (!state.firebase.configJson) {
+            if (!getEffectiveConfigJson()) {
                 showToast("Configura prima il JSON di Firebase.");
                 return;
             }
@@ -728,9 +753,7 @@ service firebase.storage {
             if (statusEl) statusEl.textContent = "Sincronizzazione CSV in corso...";
             setSyncProgress(true, 'Lettura catalogo remoto...', 0, state.catalog.length || 1);
 
-            let uploaded = 0;
-            let downloaded = 0;
-            let merged = 0;
+            let uploaded = 0, downloaded = 0, merged = 0;
 
             try {
                 const { db } = await initFirebaseInstance();
@@ -745,7 +768,6 @@ service firebase.storage {
 
                 const remoteSnap = await getDocs(query(collection(db, catalogColName), where('campagna', '==', campaign)));
                 const remoteMap = new Map();
-
                 remoteSnap.forEach(docSnap => {
                     const row = docSnap.data();
                     const item = {
@@ -823,6 +845,7 @@ service firebase.storage {
                 summaryEl.classList.remove('hidden');
                 showToast("Anagrafica CSV sincronizzata con Firebase!");
             } catch (err) {
+                console.error("syncCatalogWithCloud error:", err);
                 if (statusEl) statusEl.textContent = "Errore sync CSV (dati locali intatti)";
                 summaryEl.textContent = `Errore sync CSV: ${err.message}. I dati locali sono intatti.`;
                 summaryEl.className = "text-xs font-medium bg-red-50 text-red-800 border border-red-200 p-2.5 rounded-xl text-center";
@@ -840,7 +863,7 @@ service firebase.storage {
             const summaryEl = document.getElementById('sync-summary-box');
             summaryEl.classList.add('hidden');
 
-            if (!state.firebase.configJson) {
+            if (!getEffectiveConfigJson()) {
                 showToast("Configura prima il JSON di Firebase.");
                 return;
             }
@@ -957,6 +980,7 @@ service firebase.storage {
                 renderCatalogList();
                 renderRecordsList();
             } catch (e) {
+                console.error("syncWithCloud error:", e);
                 summaryEl.textContent = `Errore sincronizzazione: ${e.message}. I dati locali sono intatti.`;
                 summaryEl.className = "text-xs font-medium bg-red-50 text-red-800 border border-red-200 p-2.5 rounded-xl text-center";
                 summaryEl.classList.remove('hidden');
@@ -1023,7 +1047,7 @@ service firebase.storage {
 
             const pill = document.getElementById('cloud-status-pill');
             if (pill) {
-                const configured = Boolean(state.firebase.configJson);
+                const configured = Boolean(getEffectiveConfigJson());
                 pill.textContent = configured ? 'Configurato' : 'Non configurato';
                 pill.className = configured
                     ? 'text-xs font-bold px-2.5 py-1 rounded-full bg-emerald-100 text-emerald-800'
@@ -1402,7 +1426,7 @@ service firebase.storage {
             if (!confirm("Eliminare questa rilevazione?")) return;
             state.records = state.records.filter(r => r.id !== id);
             saveToStorage(STORAGE_KEYS.RECORDS, state.records);
-            if (navigator.onLine && state.firebase.configJson) {
+            if (navigator.onLine && getEffectiveConfigJson()) {
                 try {
                     const { db } = await initFirebaseInstance();
                     await deleteDoc(doc(db, state.firebase.collection || 'rilevazioni_inventario', id));
@@ -1644,6 +1668,24 @@ service firebase.storage {
 
         window.addEventListener('DOMContentLoaded', () => {
             loadFromStorage();
+            const effectiveCfg = getEffectiveConfigJson();
+            if (!effectiveCfg) {
+                showToast("Nota: DEFAULT_FIREBASE_CONFIG.configJson è ancora vuoto.");
+            } else {
+                try {
+                    const parsed = parseFirebaseConfigText(effectiveCfg);
+                    if (parsed && parsed.apiKey && parsed.projectId && !localStorage.getItem(STORAGE_KEYS.FIREBASE_CFG)) {
+                        saveToStorage(STORAGE_KEYS.FIREBASE_CFG, {
+                            configJson: JSON.stringify(parsed),
+                            collection: state.firebase.collection || 'rilevazioni_inventario',
+                            campaign: state.firebase.campaign || 'default'
+                        });
+                    }
+                } catch (err) {
+                    console.warn("DEFAULT_FIREBASE_CONFIG non valido:", err);
+                    showToast("Controlla DEFAULT_FIREBASE_CONFIG.configJson: formato non valido.");
+                }
+            }
             populatePositionFilter();
             renderCatalogList();
             renderRecordsList();
