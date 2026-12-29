@@ -208,6 +208,18 @@
                 <button id="sync-cloud-btn" onclick="syncWithCloud()" class="w-full bg-orange-600 hover:bg-orange-700 active:scale-[0.99] text-white font-bold py-3 px-4 rounded-xl text-sm flex items-center justify-center gap-2 shadow-sm transition">
                     <i data-lucide="refresh-cw" class="w-4 h-4"></i> Sincronizza col Cloud
                 </button>
+
+                <div id="sync-progress-box" class="hidden bg-slate-50 border border-slate-200 rounded-xl p-3 space-y-1.5">
+                    <div class="flex items-center justify-between text-xs font-bold text-slate-700">
+                        <span id="sync-progress-label">Sincronizzazione in corso...</span>
+                        <span id="sync-progress-pct" class="text-blue-700">0%</span>
+                    </div>
+                    <div class="w-full h-2.5 bg-slate-200 rounded-full overflow-hidden">
+                        <div id="sync-progress-bar" class="h-full bg-blue-600 transition-all duration-150" style="width: 0%"></div>
+                    </div>
+                    <p id="sync-progress-detail" class="text-[11px] text-slate-500">0 / 0</p>
+                </div>
+
                 <p id="sync-summary-box" class="hidden text-xs font-semibold bg-orange-50 text-orange-800 border border-orange-200 p-2.5 rounded-xl text-center"></p>
                 <p id="last-sync-info" class="text-[11px] text-slate-400 text-center">Ultima sincronizzazione: mai</p>
 
@@ -470,7 +482,7 @@ service firebase.storage {
 
     <script type="module">
         import { initializeApp, getApps, deleteApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
-        import { getFirestore, collection, doc, setDoc, getDocs, deleteDoc, query, where, limit } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+        import { getFirestore, collection, doc, setDoc, writeBatch, getDocs, deleteDoc, query, where, limit } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
         import { getStorage, ref as storageRef, uploadString, getDownloadURL } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-storage.js";
 
         const STORAGE_KEYS = {
@@ -667,10 +679,35 @@ service firebase.storage {
             return String(value || 'item').trim().replace(/[\/\\.#$[\]]+/g, '_').slice(0, 120) || 'item';
         }
 
+        function setSyncProgress(visible, label = '', current = 0, total = 0) {
+            const box = document.getElementById('sync-progress-box');
+            const lbl = document.getElementById('sync-progress-label');
+            const pctEl = document.getElementById('sync-progress-pct');
+            const bar = document.getElementById('sync-progress-bar');
+            const detail = document.getElementById('sync-progress-detail');
+            if (!box || !lbl || !pctEl || !bar || !detail) return;
+
+            if (!visible) {
+                box.classList.add('hidden');
+                bar.style.width = '0%';
+                pctEl.textContent = '0%';
+                return;
+            }
+
+            const safeTotal = Math.max(1, total);
+            const pct = total > 0 ? Math.min(100, Math.round((current / safeTotal) * 100)) : 0;
+            box.classList.remove('hidden');
+            lbl.textContent = label;
+            pctEl.textContent = `${pct}%`;
+            bar.style.width = `${pct}%`;
+            detail.textContent = total > 0 ? `${current} / ${total}` : 'Attendere...';
+        }
+
         window.syncCatalogWithCloud = async function() {
             const summaryEl = document.getElementById('sync-summary-box');
             const statusEl = document.getElementById('catalog-sync-status');
             const btn = document.getElementById('sync-catalog-btn');
+            const syncBtn = document.getElementById('sync-cloud-btn');
             summaryEl.classList.add('hidden');
 
             if (!state.firebase.configJson) {
@@ -683,8 +720,10 @@ service firebase.storage {
             }
 
             btn.disabled = true;
+            syncBtn.disabled = true;
             btn.classList.add('opacity-70');
             if (statusEl) statusEl.textContent = "Sincronizzazione CSV in corso...";
+            setSyncProgress(true, 'Lettura catalogo remoto...', 0, state.catalog.length || 1);
 
             let uploaded = 0;
             let downloaded = 0;
@@ -703,7 +742,6 @@ service firebase.storage {
 
                 const remoteSnap = await getDocs(query(collection(db, catalogColName), where('campagna', '==', campaign)));
                 const remoteMap = new Map();
-                const remoteUpdatedAt = state.catalogMeta.syncedAt || '';
 
                 remoteSnap.forEach(docSnap => {
                     const row = docSnap.data();
@@ -726,29 +764,43 @@ service firebase.storage {
 
                 if (localIsNewer || (state.catalog.length > 0 && remoteMap.size === 0)) {
                     const nowIso = new Date().toISOString();
-                    for (const item of state.catalog) {
-                        const key = `${String(item.code || '').trim().toUpperCase()}|${String(item.pos || '').trim().toUpperCase()}`;
-                        const docId = sanitizeDocId(`${campaign}_${key}`);
-                        await setDoc(doc(db, catalogColName, docId), {
-                            campagna: campaign,
-                            code: item.code || '',
-                            desc: item.desc || '',
-                            um: item.um || '',
-                            pos: item.pos || '',
-                            barcode: item.barcode || '',
-                            updated_at: item.updatedAt || state.catalogMeta.updatedAt || nowIso
-                        }, { merge: true });
-                        uploaded++;
+                    const batchSize = 450;
+                    const total = state.catalog.length;
+
+                    for (let i = 0; i < total; i += batchSize) {
+                        const chunk = state.catalog.slice(i, i + batchSize);
+                        const batch = writeBatch(db);
+                        for (const item of chunk) {
+                            const key = `${String(item.code || '').trim().toUpperCase()}|${String(item.pos || '').trim().toUpperCase()}`;
+                            const docId = sanitizeDocId(`${campaign}_${key}`);
+                            const ref = doc(db, catalogColName, docId);
+                            batch.set(ref, {
+                                campagna: campaign,
+                                code: item.code || '',
+                                desc: item.desc || '',
+                                um: item.um || '',
+                                pos: item.pos || '',
+                                barcode: item.barcode || '',
+                                updated_at: item.updatedAt || state.catalogMeta.updatedAt || nowIso
+                            }, { merge: true });
+                        }
+                        await batch.commit();
+                        uploaded += chunk.length;
+                        setSyncProgress(true, 'Invio anagrafica CSV a Firestore (batch)...', uploaded, total);
                     }
                     state.catalogMeta.syncedAt = nowIso;
                 } else if (remoteMap.size > 0) {
                     const combined = new Map(localMap);
-                    remoteMap.forEach((item, key) => {
+                    const remoteEntries = Array.from(remoteMap.entries());
+                    remoteEntries.forEach(([key, item], idx) => {
                         if (!combined.has(key)) {
                             combined.set(key, item);
                             downloaded++;
                         } else {
                             merged++;
+                        }
+                        if (idx % 250 === 0 || idx === remoteEntries.length - 1) {
+                            setSyncProgress(true, 'Unione anagrafica CSV...', idx + 1, remoteEntries.length);
                         }
                     });
                     state.catalog = Array.from(combined.values()).map(({ updatedAt, ...rest }) => rest);
@@ -775,7 +827,142 @@ service firebase.storage {
                 showToast("Errore sincronizzazione CSV.");
             }
 
+            setSyncProgress(false);
             btn.disabled = false;
+            syncBtn.disabled = false;
+            btn.classList.remove('opacity-70');
+        };
+
+        window.syncWithCloud = async function() {
+            const summaryEl = document.getElementById('sync-summary-box');
+            summaryEl.classList.add('hidden');
+
+            if (!state.firebase.configJson) {
+                showToast("Configura prima il JSON di Firebase.");
+                return;
+            }
+            if (!navigator.onLine) {
+                showToast("Sei offline: i dati restano salvati in locale.");
+                return;
+            }
+
+            const btn = document.getElementById('sync-cloud-btn');
+            const catBtn = document.getElementById('sync-catalog-btn');
+            btn.disabled = true;
+            catBtn.disabled = true;
+            btn.classList.add('opacity-70');
+
+            let photosUploaded = 0, recordsUploaded = 0, recordsDownloaded = 0, duplicatesMerged = 0;
+
+            try {
+                const { db, storage } = await initFirebaseInstance();
+                const colName = state.firebase.collection || 'rilevazioni_inventario';
+                const campaign = state.firebase.campaign || 'default';
+                const toUpload = state.records.filter(r => !r.synced);
+
+                const photoRecords = toUpload.filter(r => r.photoBase64 && !r.photoUrl && storage);
+                for (let i = 0; i < photoRecords.length; i++) {
+                    const rec = photoRecords[i];
+                    setSyncProgress(true, 'Caricamento foto su Storage...', i + 1, photoRecords.length);
+                    rec.photoUrl = await uploadPhotoToFirebase(storage, rec);
+                    photosUploaded++;
+                }
+
+                for (let i = 0; i < toUpload.length; i += 450) {
+                    const chunk = toUpload.slice(i, i + 450);
+                    const batch = writeBatch(db);
+                    for (const r of chunk) {
+                        const ref = doc(db, colName, r.id);
+                        batch.set(ref, {
+                            id: r.id,
+                            campagna: campaign,
+                            operatore: r.operator || '',
+                            codice: r.code,
+                            descrizione: r.desc || '',
+                            um: r.um || '',
+                            quantita: Number(r.qty) || 0,
+                            posizione_prevista: r.expectedPos || '',
+                            posizione_rilevata: r.detectedPos || '',
+                            barcode: r.barcode || '',
+                            note: r.notes || '',
+                            stato: r.status || 'OK',
+                            foto_url: r.photoUrl || '',
+                            data_ora: r.timestamp || new Date().toISOString(),
+                            updated_at: r.updatedAt || r.timestamp || new Date().toISOString()
+                        }, { merge: true });
+                        r.synced = true;
+                    }
+                    await batch.commit();
+                    recordsUploaded += chunk.length;
+                    setSyncProgress(true, 'Invio rilevazioni su Firestore...', recordsUploaded, toUpload.length);
+                }
+
+                setSyncProgress(true, 'Scaricamento rilevazioni dal cloud...', 0, 1);
+                const snapshot = await getDocs(query(collection(db, colName), where('campagna', '==', campaign)));
+                const mapById = new Map();
+                state.records.forEach(r => mapById.set(r.id, r));
+
+                const docs = snapshot.docs;
+                docs.forEach((docSnap, idx) => {
+                    const row = docSnap.data();
+                    const remoteRec = {
+                        id: row.id || docSnap.id,
+                        timestamp: row.data_ora || row.updated_at || new Date().toISOString(),
+                        updatedAt: row.updated_at || row.data_ora || new Date().toISOString(),
+                        operator: row.operatore || '',
+                        code: row.codice || '',
+                        desc: row.descrizione || '',
+                        um: row.um || '',
+                        qty: Number(row.quantita) || 0,
+                        expectedPos: row.posizione_prevista || '',
+                        detectedPos: row.posizione_rilevata || '',
+                        barcode: row.barcode || '',
+                        notes: row.note || '',
+                        status: row.stato || 'OK',
+                        photoBase64: null,
+                        photoUrl: row.foto_url || '',
+                        photoName: '',
+                        synced: true
+                    };
+                    if (!mapById.has(remoteRec.id)) {
+                        mapById.set(remoteRec.id, remoteRec);
+                        recordsDownloaded++;
+                    } else {
+                        const localRec = mapById.get(remoteRec.id);
+                        if (new Date(remoteRec.updatedAt || 0) > new Date(localRec.updatedAt || 0)) {
+                            remoteRec.photoBase64 = localRec.photoBase64 || null;
+                            mapById.set(remoteRec.id, remoteRec);
+                        }
+                        duplicatesMerged++;
+                    }
+                    if (idx % 100 === 0 || idx === docs.length - 1) {
+                        setSyncProgress(true, 'Fusione rilevazioni...', idx + 1, docs.length);
+                    }
+                });
+
+                state.records = Array.from(mapById.values()).sort((a, b) => (b.timestamp || '').localeCompare(a.timestamp || ''));
+                state.lastSync = new Date().toISOString();
+                saveToStorage(STORAGE_KEYS.RECORDS, state.records);
+                saveToStorage(STORAGE_KEYS.LAST_SYNC, state.lastSync);
+
+                summaryEl.textContent = `Sincronizzazione completata: ${recordsUploaded} caricate, ${photosUploaded} foto inviate, ${recordsDownloaded} scaricate, ${duplicatesMerged} duplicate ignorate/aggiornate.`;
+                summaryEl.className = "text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-200 p-2.5 rounded-xl text-center";
+                summaryEl.classList.remove('hidden');
+                showToast("Sincronizzazione Firebase completata!");
+                updateUIHeaders();
+                populatePositionFilter();
+                renderCatalogList();
+                renderRecordsList();
+            } catch (e) {
+                summaryEl.textContent = `Errore sincronizzazione: ${e.message}. I dati locali sono intatti.`;
+                summaryEl.className = "text-xs font-medium bg-red-50 text-red-800 border border-red-200 p-2.5 rounded-xl text-center";
+                summaryEl.classList.remove('hidden');
+                showToast("Errore sync Firebase (dati locali salvati).");
+            }
+
+            setSyncProgress(false);
+            btn.disabled = false;
+            catBtn.disabled = false;
             btn.classList.remove('opacity-70');
         };
 
