@@ -196,6 +196,15 @@
                         <p class="text-[11px] font-semibold text-slate-500">Su Cloud</p>
                     </div>
                 </div>
+                <div class="flex items-center justify-between bg-slate-50 px-3 py-2.5 rounded-xl border border-slate-200 text-xs">
+                    <div>
+                        <p class="font-bold text-slate-700">Anagrafica CSV su Cloud</p>
+                        <p id="catalog-sync-status" class="text-[11px] text-slate-500">In attesa di sincronizzazione</p>
+                    </div>
+                    <button id="sync-catalog-btn" onclick="syncCatalogWithCloud()" class="bg-blue-600 hover:bg-blue-700 text-white font-bold px-3 py-2 rounded-xl flex items-center gap-1.5 transition shrink-0">
+                        <i data-lucide="database-backup" class="w-3.5 h-3.5"></i> Sync CSV
+                    </button>
+                </div>
                 <button id="sync-cloud-btn" onclick="syncWithCloud()" class="w-full bg-orange-600 hover:bg-orange-700 active:scale-[0.99] text-white font-bold py-3 px-4 rounded-xl text-sm flex items-center justify-center gap-2 shadow-sm transition">
                     <i data-lucide="refresh-cw" class="w-4 h-4"></i> Sincronizza col Cloud
                 </button>
@@ -466,6 +475,7 @@ service firebase.storage {
 
         const STORAGE_KEYS = {
             CATALOG: 'inv_catalog_v1',
+            CATALOG_META: 'inv_catalog_meta_v1',
             RECORDS: 'inv_records_v1',
             OPERATOR: 'inv_operator_v1',
             LAST_SYNC: 'inv_last_sync_v1',
@@ -474,6 +484,7 @@ service firebase.storage {
 
         const state = {
             catalog: [],
+            catalogMeta: { updatedAt: null, syncedAt: null, count: 0 },
             records: [],
             operator: '',
             lastSync: null,
@@ -529,6 +540,7 @@ service firebase.storage {
         function loadFromStorage() {
             try {
                 state.catalog = JSON.parse(localStorage.getItem(STORAGE_KEYS.CATALOG) || '[]');
+                state.catalogMeta = JSON.parse(localStorage.getItem(STORAGE_KEYS.CATALOG_META) || 'null') || { updatedAt: null, syncedAt: null, count: state.catalog.length };
                 state.records = JSON.parse(localStorage.getItem(STORAGE_KEYS.RECORDS) || '[]');
                 state.operator = JSON.parse(localStorage.getItem(STORAGE_KEYS.OPERATOR) || '""') || '';
                 state.lastSync = JSON.parse(localStorage.getItem(STORAGE_KEYS.LAST_SYNC) || 'null');
@@ -650,6 +662,122 @@ service firebase.storage {
             await uploadString(ref, rec.photoBase64, 'data_url');
             return await getDownloadURL(ref);
         }
+
+        function sanitizeDocId(value) {
+            return String(value || 'item').trim().replace(/[\/\\.#$[\]]+/g, '_').slice(0, 120) || 'item';
+        }
+
+        window.syncCatalogWithCloud = async function() {
+            const summaryEl = document.getElementById('sync-summary-box');
+            const statusEl = document.getElementById('catalog-sync-status');
+            const btn = document.getElementById('sync-catalog-btn');
+            summaryEl.classList.add('hidden');
+
+            if (!state.firebase.configJson) {
+                showToast("Configura prima il JSON di Firebase.");
+                return;
+            }
+            if (!navigator.onLine) {
+                showToast("Sei offline: l'anagrafica CSV resta salvata in locale.");
+                return;
+            }
+
+            btn.disabled = true;
+            btn.classList.add('opacity-70');
+            if (statusEl) statusEl.textContent = "Sincronizzazione CSV in corso...";
+
+            let uploaded = 0;
+            let downloaded = 0;
+            let merged = 0;
+
+            try {
+                const { db } = await initFirebaseInstance();
+                const campaign = state.firebase.campaign || 'default';
+                const catalogColName = `${state.firebase.collection || 'rilevazioni_inventario'}_cataloghi`;
+
+                const localMap = new Map();
+                state.catalog.forEach(item => {
+                    const key = `${String(item.code || '').trim().toUpperCase()}|${String(item.pos || '').trim().toUpperCase()}`;
+                    localMap.set(key, item);
+                });
+
+                const remoteSnap = await getDocs(query(collection(db, catalogColName), where('campagna', '==', campaign)));
+                const remoteMap = new Map();
+                const remoteUpdatedAt = state.catalogMeta.syncedAt || '';
+
+                remoteSnap.forEach(docSnap => {
+                    const row = docSnap.data();
+                    const item = {
+                        code: row.code || '',
+                        desc: row.desc || '',
+                        um: row.um || '',
+                        pos: row.pos || '',
+                        barcode: row.barcode || '',
+                        updatedAt: row.updated_at || ''
+                    };
+                    const key = `${item.code.trim().toUpperCase()}|${item.pos.trim().toUpperCase()}`;
+                    remoteMap.set(key, item);
+                });
+
+                const localIsNewer = Boolean(
+                    state.catalog.length > 0 &&
+                    (!state.catalogMeta.syncedAt || (state.catalogMeta.updatedAt && state.catalogMeta.updatedAt > state.catalogMeta.syncedAt))
+                );
+
+                if (localIsNewer || (state.catalog.length > 0 && remoteMap.size === 0)) {
+                    const nowIso = new Date().toISOString();
+                    for (const item of state.catalog) {
+                        const key = `${String(item.code || '').trim().toUpperCase()}|${String(item.pos || '').trim().toUpperCase()}`;
+                        const docId = sanitizeDocId(`${campaign}_${key}`);
+                        await setDoc(doc(db, catalogColName, docId), {
+                            campagna: campaign,
+                            code: item.code || '',
+                            desc: item.desc || '',
+                            um: item.um || '',
+                            pos: item.pos || '',
+                            barcode: item.barcode || '',
+                            updated_at: item.updatedAt || state.catalogMeta.updatedAt || nowIso
+                        }, { merge: true });
+                        uploaded++;
+                    }
+                    state.catalogMeta.syncedAt = nowIso;
+                } else if (remoteMap.size > 0) {
+                    const combined = new Map(localMap);
+                    remoteMap.forEach((item, key) => {
+                        if (!combined.has(key)) {
+                            combined.set(key, item);
+                            downloaded++;
+                        } else {
+                            merged++;
+                        }
+                    });
+                    state.catalog = Array.from(combined.values()).map(({ updatedAt, ...rest }) => rest);
+                    state.catalogMeta.syncedAt = new Date().toISOString();
+                }
+
+                state.catalogMeta.count = state.catalog.length;
+                saveToStorage(STORAGE_KEYS.CATALOG, state.catalog);
+                saveToStorage(STORAGE_KEYS.CATALOG_META, state.catalogMeta);
+
+                populatePositionFilter();
+                renderCatalogList();
+                updateUIHeaders();
+
+                summaryEl.textContent = `CSV Cloud: ${uploaded} articoli inviati, ${downloaded} scaricati, ${merged} già presenti.`;
+                summaryEl.className = "text-xs font-semibold bg-blue-50 text-blue-800 border border-blue-200 p-2.5 rounded-xl text-center";
+                summaryEl.classList.remove('hidden');
+                showToast("Anagrafica CSV sincronizzata con Firebase!");
+            } catch (err) {
+                if (statusEl) statusEl.textContent = "Errore sync CSV (dati locali intatti)";
+                summaryEl.textContent = `Errore sync CSV: ${err.message}. I dati locali sono intatti.`;
+                summaryEl.className = "text-xs font-medium bg-red-50 text-red-800 border border-red-200 p-2.5 rounded-xl text-center";
+                summaryEl.classList.remove('hidden');
+                showToast("Errore sincronizzazione CSV.");
+            }
+
+            btn.disabled = false;
+            btn.classList.remove('opacity-70');
+        };
 
         window.syncWithCloud = async function() {
             const summaryEl = document.getElementById('sync-summary-box');
@@ -837,6 +965,17 @@ service firebase.storage {
 
             const catPill = document.getElementById('catalog-count-pill');
             if (catPill) catPill.textContent = `${state.catalog.length} articoli`;
+
+            const catSyncEl = document.getElementById('catalog-sync-status');
+            if (catSyncEl) {
+                if (state.catalog.length === 0) {
+                    catSyncEl.textContent = 'Nessun CSV caricato';
+                } else if (state.catalogMeta.syncedAt) {
+                    catSyncEl.textContent = `Sincronizzato il ${new Date(state.catalogMeta.syncedAt).toLocaleString('it-IT')}`;
+                } else {
+                    catSyncEl.textContent = 'Modificato in locale (da inviare)';
+                }
+            }
         }
 
         function populatePositionFilter() {
@@ -1257,12 +1396,15 @@ service firebase.storage {
                     pos: pIdx >= 0 ? (r[pIdx] || '') : '',
                     barcode: bIdx >= 0 ? (r[bIdx] || '') : ''
                 }));
+            const nowIso = new Date().toISOString();
+            state.catalogMeta = { updatedAt: nowIso, syncedAt: null, count: state.catalog.length };
             saveToStorage(STORAGE_KEYS.CATALOG, state.catalog);
+            saveToStorage(STORAGE_KEYS.CATALOG_META, state.catalogMeta);
             document.getElementById('csv-mapping-box').classList.add('hidden');
             populatePositionFilter();
             renderCatalogList();
             updateUIHeaders();
-            showToast(`Importati ${state.catalog.length} articoli!`);
+            showToast(`Importati ${state.catalog.length} articoli! Premi "Sync CSV" per inviarli al cloud.`);
         };
 
         window.loadSampleData = function() {
@@ -1274,7 +1416,10 @@ service firebase.storage {
                 { code: 'GUA-L-10', desc: 'Guanti da lavoro antitaglio tg L', um: 'PA', pos: 'C-01-01', barcode: '8001234567894' },
                 { code: 'NAS-ISO-N', desc: 'Nastro isolante nero 19mmx25m', um: 'PZ', pos: 'C-01-02', barcode: '8001234567895' }
             ];
+            const nowIso = new Date().toISOString();
+            state.catalogMeta = { updatedAt: nowIso, syncedAt: null, count: state.catalog.length };
             saveToStorage(STORAGE_KEYS.CATALOG, state.catalog);
+            saveToStorage(STORAGE_KEYS.CATALOG_META, state.catalogMeta);
             populatePositionFilter();
             renderCatalogList();
             updateUIHeaders();
